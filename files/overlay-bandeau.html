@@ -63,11 +63,6 @@
       <span class="titre">Temps</span>
       <span class="val"><span id="temps">00:00</span></span>
     </div>
-    <div class="sep"></div>
-    <div class="bloc">
-      <span class="titre">Pente</span>
-      <span class="val"><span id="pente">0,0</span><small>%</small></span>
-    </div>
   </div>
 
   <div class="droite">
@@ -85,7 +80,6 @@ let dernier = 0;
 function afficher(d) {
   $("distance").textContent = fr((d.distance_m || 0) / 1000, 2);
   $("vitesse").textContent = fr(d.speed_kmh, 1);
-  $("pente").textContent = fr(d.incline_pct, 1);
   const t = Math.floor(d.elapsed_s || 0);
   $("temps").textContent = String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
   $("allure").textContent = d.speed_kmh > 0.3

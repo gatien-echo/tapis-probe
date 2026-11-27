@@ -39,12 +39,12 @@
   .allure{font-size:34px;color:var(--muted);margin-top:26px;letter-spacing:.1em}
   .allure b{color:var(--ink);font-variant-numeric:tabular-nums}
 
-  .bas{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);
+  .bas{display:grid;grid-template-columns:repeat(2,1fr);border-top:1px solid var(--line);
     padding-top:34px}
   .case{text-align:center;border-right:1px solid var(--line)}
   .case:last-child{border-right:none}
   .case .titre{font-size:19px;letter-spacing:.3em;text-transform:uppercase;color:var(--muted)}
-  .case .val{font-size:82px;font-weight:bold;line-height:1;margin-top:12px;
+  .case .val{font-size:96px;font-weight:bold;line-height:1;margin-top:12px;
     font-variant-numeric:tabular-nums}
   .case .val small{font-size:28px;color:var(--muted);margin-left:8px;font-weight:normal}
   .pause .distance .nombre,.pause .case .val{opacity:.42}
@@ -83,14 +83,6 @@
       <div class="titre">Temps</div>
       <div class="val" id="temps">00:00</div>
     </div>
-    <div class="case">
-      <div class="titre">Inclinaison</div>
-      <div class="val" id="pente">0,0<small>%</small></div>
-    </div>
-    <div class="case">
-      <div class="titre">Calories</div>
-      <div class="val" id="calories">0<small>kcal</small></div>
-    </div>
   </div>
 </div>
 
@@ -103,8 +95,6 @@ let dernier = 0;
 function afficher(d) {
   $("distance").textContent = fr((d.distance_m || 0) / 1000, 2);
   $("vitesse").innerHTML = fr(d.speed_kmh, 1) + '<small>km/h</small>';
-  $("pente").innerHTML = fr(d.incline_pct, 1) + '<small>%</small>';
-  $("calories").innerHTML = String(d.calories || 0) + '<small>kcal</small>';
 
   const t = Math.floor(d.elapsed_s || 0);
   $("temps").textContent = String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
