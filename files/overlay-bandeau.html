@@ -45,8 +45,13 @@
 
   <div class="mesures">
     <div class="bloc principal">
-      <span class="titre">Distance</span>
+      <span class="titre">Cumul</span>
       <span class="val"><span id="distance">0,00</span><small>km</small></span>
+    </div>
+    <div class="sep"></div>
+    <div class="bloc">
+      <span class="titre">Séance</span>
+      <span class="val"><span id="session">0,00</span><small>km</small></span>
     </div>
     <div class="sep"></div>
     <div class="bloc">
@@ -80,6 +85,8 @@ let dernier = 0;
 function afficher(d) {
   const cumul = d.distance_total_m != null ? d.distance_total_m : d.distance_m;
   $("distance").textContent = fr((cumul || 0) / 1000, 2);
+  const sess = $("session");
+  if (sess) sess.textContent = fr((d.distance_m || 0) / 1000, 2);
   $("vitesse").textContent = fr(d.speed_kmh, 1);
   const t = Math.floor(d.elapsed_s || 0);
   $("temps").textContent = String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");

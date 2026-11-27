@@ -610,6 +610,100 @@ async def cibler(adresse, tentative_max=4, controle=True):
     return False
 
 
+def demarrer_controle(port=8898):
+    """Petit serveur local (127.0.0.1 uniquement) pour régler le cumul à chaud.
+
+    Utile quand le script tourne déjà et qu'on ne veut pas perdre la connexion
+    Bluetooth : on ouvre la page dans un navigateur, on saisit les kilomètres.
+    """
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    import urllib.parse
+
+    page = """<!DOCTYPE html><html lang=fr><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Cumul tapis</title><style>
+body{font-family:system-ui,sans-serif;background:#090909;color:#f8f8f8;
+padding:32px;max-width:520px;margin:auto}
+h1{font-size:18px;letter-spacing:.1em;text-transform:uppercase;color:#bdbdbd}
+input{font-size:32px;padding:10px 14px;width:200px;background:#111;color:#fff;
+border:1px solid #2b2b2b;border-radius:8px}
+button{font-size:18px;padding:12px 22px;background:#ff0a68;color:#fff;border:0;
+border-radius:8px;font-weight:bold;cursor:pointer}
+p{color:#bdbdbd;line-height:1.6} b{color:#ff0a68}
+</style></head><body>
+<h1>Cumul de distance</h1>
+<p>Cumul actuel : <b id=actuel>—</b></p>
+<form onsubmit="envoyer(event)">
+<input id=km placeholder=16,60 autofocus> <button>Définir</button></form>
+<p id=msg></p>
+<p>La valeur est en kilomètres. L'affichage se met à jour immédiatement,
+sans interrompre la lecture Bluetooth.</p>
+<script>
+async function rafraichir(){
+  const r = await fetch('/etat'); const d = await r.json();
+  document.getElementById('actuel').textContent =
+    (d.total_m/1000).toFixed(2).replace('.',',') + ' km';
+}
+async function envoyer(e){
+  e.preventDefault();
+  const v = document.getElementById('km').value.replace(',', '.');
+  const r = await fetch('/total?km=' + encodeURIComponent(v));
+  const d = await r.json();
+  document.getElementById('msg').textContent = d.ok
+    ? 'Cumul fixé à ' + (d.total_m/1000).toFixed(2).replace('.',',') + ' km'
+    : ('Erreur : ' + d.erreur);
+  rafraichir();
+}
+rafraichir();
+</script></body></html>"""
+
+    class Controleur(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _repondre(self, code, corps, type_="application/json; charset=utf-8"):
+            donnees = corps.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", type_)
+            self.send_header("Content-Length", str(len(donnees)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(donnees)
+
+        def do_GET(self):
+            chemin = urllib.parse.urlparse(self.path)
+            params = urllib.parse.parse_qs(chemin.query)
+            if chemin.path in ("/", "/index.html"):
+                self._repondre(200, page, "text/html; charset=utf-8")
+            elif chemin.path == "/etat":
+                self._repondre(200, json.dumps({
+                    "total_m": CUMUL["total_m"],
+                    "derniere_m": CUMUL.get("derniere_m"),
+                    "serie": CUMUL.get("serie"),
+                    "connected": etat.get("connected"),
+                }))
+            elif chemin.path == "/total":
+                brut = (params.get("km") or [""])[0].replace(",", ".").strip()
+                try:
+                    km = float(brut)
+                except ValueError:
+                    self._repondre(400, json.dumps({"ok": False, "erreur": "valeur invalide"}))
+                    return
+                CUMUL["total_m"] = int(round(km * 1000))
+                sauver_cumul(force=True)
+                etat["distance_total_m"] = CUMUL["total_m"]
+                print(f"  cumul fixé à {km:.2f} km depuis le navigateur", flush=True)
+                self._repondre(200, json.dumps({"ok": True, "total_m": CUMUL["total_m"]}))
+            else:
+                self._repondre(404, json.dumps({"erreur": "inconnu"}))
+
+    serveur = ThreadingHTTPServer(("127.0.0.1", port), Controleur)
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    print(f"Réglage du cumul : http://127.0.0.1:{port}", flush=True)
+    return serveur
+
+
 async def lire_serie(client):
     try:
         brut = await client.read_gatt_char("00002a25-0000-1000-8000-00805f9b34fb")
@@ -792,6 +886,7 @@ async def main():
                 libere(ws)
 
         async def servir_auto():
+            demarrer_controle()
             async with websockets.serve(gerer_auto, "127.0.0.1", WS_PORT):
                 print(f"WebSocket prêt sur ws://127.0.0.1:{WS_PORT}", flush=True)
                 print(f"Cumul de distance conservé : {CUMUL['total_m']} m", flush=True)
