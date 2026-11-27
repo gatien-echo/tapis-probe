@@ -470,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
             self._envoyer(200, json.dumps(liste, ensure_ascii=False, indent=2))
         elif chemin == "/fichiers" or chemin == "/fichiers/":
             self._envoyer(200, PAGE_FICHIERS, "text/html; charset=utf-8")
-        elif chemin == "/fichiers/tout.zip":
+        elif chemin.startswith("/fichiers/") and chemin.endswith(".zip"):
             memoire = io.BytesIO()
             with zipfile.ZipFile(memoire, "w", zipfile.ZIP_DEFLATED) as z:
                 for nom in sorted(os.listdir(DOSSIER_FICHIERS)):
@@ -478,7 +478,8 @@ class Handler(BaseHTTPRequestHandler):
             donnees = memoire.getvalue()
             self.send_response(200)
             self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Disposition", 'attachment; filename="kit-tapis.zip"')
+            nom_zip = os.path.basename(chemin) or "kit-tapis.zip"
+            self.send_header("Content-Disposition", f'attachment; filename="{nom_zip}"')
             self.send_header("Cache-Control", "no-store, must-revalidate")
             self.send_header("Content-Length", str(len(donnees)))
             self.end_headers()
