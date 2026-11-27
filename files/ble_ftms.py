@@ -80,9 +80,11 @@ def charger_cumul():
             "total_m": int(donnees.get("total_m", 0)),
             "derniere_m": donnees.get("derniere_m"),
             "session": int(donnees.get("session", 0)),
+            "adresse": donnees.get("adresse"),
         }
     except Exception:
-        return {"serie": None, "total_m": 0, "derniere_m": None, "session": 0}
+        return {"serie": None, "total_m": 0, "derniere_m": None,
+                "session": 0, "adresse": None}
 
 
 CUMUL = charger_cumul()
@@ -638,21 +640,29 @@ async def auto_connect(controle=False, max_essais=6):
             annonce = FTMS_SERVICE in [u.lower() for u in (adv.service_uuids or [])]
             candidats.append({"device": device, "rssi": adv.rssi, "ftms": annonce})
 
-        # on ne tente que les appareils qui annoncent FTMS ; s'il n'y en a aucun,
-        # on se rabat sur les plus proches
-        ftms = [c for c in candidats if c["ftms"]]
-        if ftms:
-            retenus = sorted(ftms, key=lambda c: -c["rssi"])[:max_essais]
-            print(f"  {len(ftms)} appareil(s) FTMS à portée — interrogation du plus proche au plus loin",
+        # pas de tri par puissance de signal : le PC n'est pas forcément près du
+        # tapis. On essaie d'abord la dernière adresse qui a fonctionné, puis
+        # les appareils qui annoncent FTMS, dans l'ordre du scan.
+        derniere = (CUMUL.get("adresse") or "").upper()
+        prioritaires = [c for c in candidats if c["device"].address.upper() == derniere]
+        ftms = [c for c in candidats if c["ftms"] and c not in prioritaires]
+        autres = [c for c in candidats if not c["ftms"] and c not in prioritaires]
+
+        if prioritaires:
+            print(f"  dernière adresse connue retrouvée ({derniere}) — essai direct", flush=True)
+            retenus = prioritaires + ftms[:max_essais - 1]
+        elif ftms:
+            print(f"  {len(ftms)} appareil(s) FTMS à portée — essai dans l'ordre du scan",
                   flush=True)
+            retenus = ftms[:max_essais]
+        elif autres:
+            print(f"  aucun appareil FTMS annoncé — essai de {min(len(autres), max_essais)} appareil(s)",
+                  flush=True)
+            retenus = autres[:max_essais]
         else:
-            retenus = sorted(candidats, key=lambda c: -c["rssi"])[:max_essais]
-            if not retenus:
-                print("  aucun appareil à portée, nouvelle tentative dans 5 s", flush=True)
-                await asyncio.sleep(5)
-                continue
-            print(f"  aucun appareil FTMS annoncé — essai des {len(retenus)} plus proches",
-                  flush=True)
+            print("  aucun appareil à portée, nouvelle tentative dans 5 s", flush=True)
+            await asyncio.sleep(5)
+            continue
 
         serie_attendue = CUMUL.get("serie")
         trouve = False
@@ -671,6 +681,8 @@ async def auto_connect(controle=False, max_essais=6):
                         print(f"  série mémorisée : {serie}", flush=True)
 
                     trouve = True
+                    CUMUL["adresse"] = device.address
+                    sauver_cumul(force=True)
                     etat["connected"] = True
                     etat["device"] = serie or device.address
                     print(f"  CONNECTÉ à {device.address}"
@@ -748,6 +760,7 @@ async def main():
 
     if args.oublier:
         CUMUL["serie"] = None
+        CUMUL["adresse"] = None
         sauver_cumul(force=True)
         print("Numéro de série oublié : le prochain appareil connecté sera mémorisé.")
         return
