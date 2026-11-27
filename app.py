@@ -23,6 +23,7 @@ PORT = int(os.environ.get("PORT", "8000"))
 MAX_RAPPORTS = 20
 RAPPORTS = []
 VERROU = threading.Lock()
+DERNIER_ECHANTILLON = {}
 
 PAGE = r"""<!DOCTYPE html>
 <html lang="fr">
@@ -265,6 +266,136 @@ async function scanComplet(debut, fin) {
 """
 
 
+PAGE_BLE = r"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tapis — Bluetooth</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,sans-serif;background:#0d1b26;color:#e8f0f6;padding:24px;line-height:1.5}
+  h1{font-size:20px;margin-bottom:4px}
+  .sous{font-size:13px;color:#8fa6b8;margin-bottom:20px}
+  #etat{margin:16px 0;font-size:14px}
+  button{font:inherit;font-weight:600;padding:12px 20px;border:0;border-radius:8px;
+         background:#006fa0;color:#fff;cursor:pointer}
+  button:disabled{background:#3a4a58;cursor:default}
+  table{border-collapse:collapse;margin-top:18px;width:100%;max-width:520px}
+  td{border-bottom:1px solid #1e3345;padding:8px 4px;font-size:15px}
+  td:last-child{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+  .ok{color:#4ade80}.non{color:#f87171}
+  #journal{font-family:ui-monospace,monospace;font-size:12px;color:#8fa6b8;margin-top:18px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Lecture du tapis en Bluetooth</h1>
+<p class="sous">Web Bluetooth · profil FTMS · ce téléphone ou cette console devient la passerelle</p>
+
+<div id="etat">Vérification des capacités…</div>
+<button id="bouton" disabled>Connecter le tapis</button>
+
+<table>
+  <tr><td>Vitesse</td><td id="v">—</td></tr>
+  <tr><td>Distance</td><td id="d">—</td></tr>
+  <tr><td>Temps</td><td id="t">—</td></tr>
+  <tr><td>Inclinaison</td><td id="i">—</td></tr>
+  <tr><td>Calories</td><td id="c">—</td></tr>
+  <tr><td>Cardio</td><td id="h">—</td></tr>
+</table>
+
+<div id="journal"></div>
+
+<script>
+const FTMS = 0x1826, TREADMILL_DATA = 0x2acd;
+const $ = (id) => document.getElementById(id);
+const journal = (t) => { $("journal").textContent += t + "\n"; };
+let dernier = {};
+
+function capacite() {
+  if (!navigator.bluetooth) {
+    $("etat").innerHTML = '<span class="non">Web Bluetooth indisponible</span> — ce navigateur est une WebView ' +
+      'ou la fonctionnalité est désactivée. Utilise un téléphone Android avec Chrome.';
+    return;
+  }
+  $("etat").innerHTML = '<span class="ok">Web Bluetooth disponible</span> — on peut tenter la connexion.';
+  $("bouton").disabled = false;
+}
+
+async function connecter() {
+  $("bouton").disabled = true;
+  try {
+    journal("Recherche d'un tapis FTMS…");
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [FTMS] }],
+      optionalServices: [FTMS],
+    });
+    journal("Trouvé : " + (device.name || device.id));
+    const serveur = await device.gatt.connect();
+    const service = await serveur.getPrimaryService(FTMS);
+    const carac = await service.getCharacteristic(TREADMILL_DATA);
+    journal("Notifications activées.");
+    carac.addEventListener("characteristicvaluechanged", (e) => traiter(e.target.value));
+    await carac.startNotifications();
+    $("etat").innerHTML = '<span class="ok">Connecté — les valeurs se mettent à jour.</span>';
+    journal("En attente des trames…");
+  } catch (e) {
+    journal("Échec : " + e.message);
+    $("etat").innerHTML = '<span class="non">Connexion impossible</span>';
+    $("bouton").disabled = false;
+  }
+}
+
+// décodage de Treadmill Data (0x2ACD), même logique que le script Python
+function traiter(dv) {
+  const flags = dv.getUint16(0, true);
+  let i = 2;
+  const out = {};
+  if (!(flags & 0x0001)) { out.speed_kmh = dv.getUint16(i, true) / 100; i += 2; }
+  if (flags & 0x0002) { out.avg_speed_kmh = dv.getUint16(i, true) / 100; i += 2; }
+  if (flags & 0x0004) { out.distance_m = dv.getUint8(i) | (dv.getUint8(i+1) << 8) | (dv.getUint8(i+2) << 16); i += 3; }
+  if (flags & 0x0008) { out.incline_pct = dv.getInt16(i, true) / 10; out.ramp_angle_deg = dv.getInt16(i+2, true) / 10; i += 4; }
+  if (flags & 0x0010) { i += 4; }
+  if (flags & 0x0020) { i += 1; }
+  if (flags & 0x0040) { i += 1; }
+  if (flags & 0x0080) { out.calories = dv.getUint16(i, true); i += 2; }
+  if (flags & 0x0100) { out.heart_rate = dv.getUint8(i); i += 1; }
+  if (flags & 0x0200) { out.met = dv.getUint8(i) / 10; i += 1; }
+  if (flags & 0x0400) { out.elapsed_s = dv.getUint16(i, true); i += 2; }
+  afficher(out);
+  envoyer(out);
+}
+
+const fr = (n, d = 1) => (n === undefined ? "—" : Number(n).toFixed(d).replace(".", ","));
+function afficher(o) {
+  if (o.speed_kmh !== undefined) $("v").textContent = fr(o.speed_kmh) + " km/h";
+  if (o.distance_m !== undefined) $("d").textContent = fr(o.distance_m / 1000, 2) + " km";
+  if (o.elapsed_s !== undefined) $("t").textContent = Math.floor(o.elapsed_s / 60) + ":" + String(o.elapsed_s % 60).padStart(2, "0");
+  if (o.incline_pct !== undefined) $("i").textContent = fr(o.incline_pct) + " %";
+  if (o.calories !== undefined) $("c").textContent = o.calories + " kcal";
+  if (o.heart_rate !== undefined) $("h").textContent = o.heart_rate + " bpm";
+}
+
+// relais vers le serveur : c'est ce qui alimente OBS
+async function envoyer(o) {
+  Object.assign(dernier, o);
+  try {
+    await fetch("/echantillon", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dernier),
+    });
+  } catch (e) { /* on ne bloque pas sur une perte réseau */ }
+}
+
+$("bouton").addEventListener("click", connecter);
+capacite();
+</script>
+</body>
+</html>
+"""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "sonde-tapis/1.0"
 
@@ -293,12 +424,33 @@ class Handler(BaseHTTPRequestHandler):
                 liste = [{"recu_le": r.get("recu_le"), "ports": r.get("ports"),
                           "agent": r.get("userAgent")} for r in RAPPORTS]
             self._envoyer(200, json.dumps(liste, ensure_ascii=False, indent=2))
+        elif chemin.startswith("/ble"):
+            self._envoyer(200, PAGE_BLE, "text/html; charset=utf-8")
+        elif chemin.startswith("/direct"):
+            with VERROU:
+                self._envoyer(200, json.dumps(DERNIER_ECHANTILLON))
         elif chemin.startswith("/sante"):
             self._envoyer(200, json.dumps({"ok": True, "rapports": len(RAPPORTS)}))
         else:
             self._envoyer(404, json.dumps({"erreur": "chemin inconnu"}))
 
     def do_POST(self):
+        chemin = self.path.split("?")[0]
+
+        if chemin == "/echantillon":
+            try:
+                taille = int(self.headers.get("Content-Length", 0))
+                mesure = json.loads(self.rfile.read(taille))
+            except Exception:
+                self._envoyer(400, json.dumps({"erreur": "mesure invalide"}))
+                return
+            mesure["recu_le"] = datetime.now().isoformat(timespec="seconds")
+            with VERROU:
+                DERNIER_ECHANTILLON.clear()
+                DERNIER_ECHANTILLON.update(mesure)
+            self._envoyer(200, json.dumps({"ok": True}))
+            return
+
         if not self.path.startswith("/rapport"):
             self._envoyer(404, json.dumps({"erreur": "chemin inconnu"}))
             return
