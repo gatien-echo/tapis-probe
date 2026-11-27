@@ -32,6 +32,25 @@ Dans OBS : source **Navigateur** → fichier local.
 
 Les deux lisent `ws://127.0.0.1:8899`. Style : fond #090909, accent rose #ff0a68.
 
+## Format propriétaire Matrix
+
+Les consoles Matrix exposent bien le service FTMS (`0x1826`), mais elles
+transportent **leur propre trame de 32 octets** dans la caractéristique
+`0x2ACD`, au lieu de la trame normalisée. Le script détecte ce format
+automatiquement (en-tête `9e 1f`) et le décode.
+
+Champs identifiés sur une capture réelle (paliers à 5 et 10 km/h) :
+
+| Octets | Sens | Unité |
+| --- | --- | --- |
+| 2-3 | vitesse | centièmes de km/h (little-endian) |
+| 6-7 | distance | mètres (little-endian) |
+| 24 | secondes écoulées | s (repasse à 0 toutes les 256 s) |
+| 26-27 | temps restant | s (compte à rebours) |
+
+Le reste de la trame n'est pas encore interprété. Les trames FTMS standard
+restent gérées pour les autres marques.
+
 ## Ce que le script envoie
 
 ```json

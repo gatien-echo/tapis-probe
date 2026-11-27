@@ -61,12 +61,46 @@ etat = {
 clients = set()
 
 
+# --- format propriétaire Matrix -------------------------------------------------
+# Les consoles Matrix utilisent l'identifiant FTMS mais transportent une trame de
+# 32 octets qui commence par 9e 1f. Champs identifiés sur une capture réelle
+# (voir README) : vitesse en centièmes de km/h, distance en mètres, secondes.
+ETAT_MATRIX = {"secondes": 0.0, "dernier_octet24": None}
+
+
+def est_trame_matrix(data: bytes) -> bool:
+    return len(data) == 32 and data[0] == 0x9E and data[1] == 0x1F
+
+
+def parse_matrix(data: bytes) -> dict:
+    vitesse = (data[2] | (data[3] << 8)) / 100.0
+    distance = data[6] | (data[7] << 8)
+
+    # l'octet 24 compte les secondes mais repasse à zéro toutes les 256 s :
+    # on le suit par différence pour ne jamais perdre le compte
+    v24 = data[24]
+    if ETAT_MATRIX["dernier_octet24"] is not None:
+        delta = (v24 - ETAT_MATRIX["dernier_octet24"]) & 0xFF
+        if 0 < delta < 128:
+            ETAT_MATRIX["secondes"] += delta
+    ETAT_MATRIX["dernier_octet24"] = v24
+
+    return {
+        "speed_kmh": round(vitesse, 2),
+        "distance_m": distance,
+        "elapsed_s": int(ETAT_MATRIX["secondes"]),
+    }
+
+
 def parse_treadmill(data: bytes) -> dict:
     """Décode la caractéristique Treadmill Data (0x2ACD).
 
     Les champs présents dépendent des bits de drapeaux, et ils se suivent dans un
     ordre fixe : on avance donc un curseur plutôt que de lire à positions fixes.
     """
+    # les consoles Matrix transportent leur propre trame dans 0x2ACD
+    if est_trame_matrix(data):
+        return parse_matrix(data)
     if len(data) < 2:
         return {}
     flags = struct.unpack_from("<H", data, 0)[0]
