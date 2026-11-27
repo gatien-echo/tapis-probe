@@ -29,6 +29,16 @@ import websockets
 FTMS_SERVICE = "00001826-0000-1000-8000-00805f9b34fb"
 TREADMILL_DATA = "00002acd-0000-1000-8000-00805f9b34fb"
 CONTROL_POINT = "00002ad9-0000-1000-8000-00805f9b34fb"
+# Device Information Service : donne le fabricant et le modèle une fois connecté,
+# même quand l'appareil n'annonce aucun nom dans sa trame de scan.
+DIS_SERVICE = "0000180a-0000-1000-8000-00805f9b34fb"
+DIS_CHAMPS = {
+    "00002a29-0000-1000-8000-00805f9b34fb": "fabricant",
+    "00002a24-0000-1000-8000-00805f9b34fb": "modele",
+    "00002a25-0000-1000-8000-00805f9b34fb": "numero de serie",
+    "00002a27-0000-1000-8000-00805f9b34fb": "revision materielle",
+    "00002a26-0000-1000-8000-00805f9b34fb": "revision firmware",
+}
 WS_PORT = 8899
 
 # état partagé, remis à zéro à chaque connexion
@@ -260,6 +270,17 @@ async def sonde_appareils():
                 ftms = any(u.startswith("00001826") for u in services)
                 apercu = ", ".join(u[4:8] for u in services) or "aucun service"
                 print(f"   services : {apercu}")
+
+                # identification par le Device Information Service
+                if any(u.startswith("0000180a") for u in services):
+                    for uuid_carac, libelle in DIS_CHAMPS.items():
+                        try:
+                            brut = await client.read_gatt_char(uuid_carac)
+                            valeur = brut.decode("utf-8", "replace").strip().strip("\x00")
+                            if valeur:
+                                print(f"   {libelle} : {valeur}")
+                        except Exception:
+                            pass
                 print(f"   FTMS     : {'OUI' if ftms else 'non'}", flush=True)
                 if ftms:
                     trouves.append((device.address, nom))
