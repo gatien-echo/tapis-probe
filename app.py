@@ -13,11 +13,15 @@ local (HTTP ou WebSocket) qui expose vitesse et distance.
 Python standard uniquement, aucune dépendance.
 """
 
+import io
 import json
 import os
 import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import zipfile
+
+DOSSIER_FICHIERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files')
 
 PORT = int(os.environ.get("PORT", "8000"))
 MAX_RAPPORTS = 20
@@ -396,6 +400,46 @@ capacite();
 """
 
 
+PAGE_FICHIERS = """<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kit tapis — telechargement</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#0d1b26;color:#e8f0f6;padding:28px;line-height:1.6;max-width:760px;margin:0 auto}
+ h1{font-size:22px;margin-bottom:6px}
+ p.sous{color:#8fa6b8;font-size:14px;margin-bottom:22px}
+ a{display:block;padding:12px 16px;margin-bottom:8px;background:#12304a;border-radius:8px;
+   color:#e8f0f6;text-decoration:none;font-weight:600}
+ a:hover{background:#17405f}
+ a span{display:block;font-weight:400;font-size:13px;color:#8fa6b8;margin-top:2px}
+ .zip{background:#006fa0}
+ .zip:hover{background:#0284c7}
+ ol{margin:18px 0 0 20px;font-size:14px;color:#c6d6e2}
+ li{margin-bottom:8px}
+ code{background:#1b3345;padding:2px 6px;border-radius:4px;font-size:13px}
+</style></head><body>
+<h1>Kit tapis de course</h1>
+<p class="sous">Script Python qui lit le tapis en Bluetooth (FTMS) et publie les donnees pour OBS.</p>
+
+<a class="zip" href="/fichiers/tout.zip">Tout telecharger (.zip)<span>les quatre fichiers, pret a decompresser</span></a>
+
+<a href="/fichiers/ble_ftms.py">ble_ftms.py<span>le lecteur Bluetooth, publie en WebSocket</span></a>
+<a href="/fichiers/overlay.html">overlay.html<span>la barre a afficher dans OBS</span></a>
+<a href="/fichiers/installation.bat">installation.bat<span>a double-cliquer une fois : cree l'environnement et installe bleak</span></a>
+<a href="/fichiers/demarrer.bat">demarrer.bat<span>liste les appareils puis lance la lecture</span></a>
+<a href="/fichiers/README.md">README.md<span>la documentation</span></a>
+
+<h2 style="font-size:16px;margin-top:26px">Marche a suivre</h2>
+<ol>
+ <li>Decompresse le zip dans un dossier, par exemple <code>C:\tapis</code>.</li>
+ <li>Double-clique <code>installation.bat</code> (une seule fois).</li>
+ <li>Branche le dongle Bluetooth, allume le tapis, lance la ceinture.</li>
+ <li>Double-clique <code>demarrer.bat</code> et regarde si le tapis apparait.</li>
+ <li>Dans OBS : source Navigateur, fichier local <code>overlay.html</code>, 1920x1080.</li>
+</ol>
+</body></html>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "sonde-tapis/1.0"
 
@@ -424,6 +468,34 @@ class Handler(BaseHTTPRequestHandler):
                 liste = [{"recu_le": r.get("recu_le"), "ports": r.get("ports"),
                           "agent": r.get("userAgent")} for r in RAPPORTS]
             self._envoyer(200, json.dumps(liste, ensure_ascii=False, indent=2))
+        elif chemin == "/fichiers" or chemin == "/fichiers/":
+            self._envoyer(200, PAGE_FICHIERS, "text/html; charset=utf-8")
+        elif chemin == "/fichiers/tout.zip":
+            memoire = io.BytesIO()
+            with zipfile.ZipFile(memoire, "w", zipfile.ZIP_DEFLATED) as z:
+                for nom in sorted(os.listdir(DOSSIER_FICHIERS)):
+                    z.write(os.path.join(DOSSIER_FICHIERS, nom), nom)
+            donnees = memoire.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="kit-tapis.zip"')
+            self.send_header("Content-Length", str(len(donnees)))
+            self.end_headers()
+            self.wfile.write(donnees)
+        elif chemin.startswith("/fichiers/"):
+            nom = os.path.basename(chemin)
+            fichier = os.path.join(DOSSIER_FICHIERS, nom)
+            if not os.path.isfile(fichier):
+                self._envoyer(404, json.dumps({"erreur": "fichier inconnu"}))
+                return
+            with open(fichier, "rb") as f:
+                donnees = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{nom}"')
+            self.send_header("Content-Length", str(len(donnees)))
+            self.end_headers()
+            self.wfile.write(donnees)
         elif chemin.startswith("/ble"):
             self._envoyer(200, PAGE_BLE, "text/html; charset=utf-8")
         elif chemin.startswith("/direct"):

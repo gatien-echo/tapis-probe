@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""ble_ftms.py — Lit un tapis de course en Bluetooth (FTMS) et publie les données
+en WebSocket pour OBS.
+
+Le profil FTMS (Fitness Machine Service, UUID 0x1826) est une norme Bluetooth
+publique : beaucoup de tapis récents l'exposent sans authentification. La
+caractéristique Treadmill Data (0x2ACD) envoie des notifications 1 à 2 fois par
+seconde avec la vitesse, la distance, l'inclinaison, les calories et le temps.
+
+Usage :
+    python ble_ftms.py                # scanne et se connecte au premier tapis
+    python ble_ftms.py --name Matrix  # filtre sur une partie du nom
+    python ble_ftms.py --list         # liste les appareils à portée
+
+Dépendances : pip install bleak websockets
+
+Sortie : ws://127.0.0.1:8899  (JSON, une trame par notification)
+"""
+
+import argparse
+import asyncio
+import json
+import struct
+import sys
+
+from bleak import BleakClient, BleakScanner
+import websockets
+
+FTMS_SERVICE = "00001826-0000-1000-8000-00805f9b34fb"
+TREADMILL_DATA = "00002acd-0000-1000-8000-00805f9b34fb"
+CONTROL_POINT = "00002ad9-0000-1000-8000-00805f9b34fb"
+WS_PORT = 8899
+
+# état partagé, remis à zéro à chaque connexion
+etat = {
+    "speed_kmh": 0.0,
+    "distance_m": 0,
+    "incline_pct": 0.0,
+    "calories": 0,
+    "elapsed_s": 0,
+    "heart_rate": None,
+    "connected": False,
+    "device": None,
+}
+
+clients = set()
+
+
+def parse_treadmill(data: bytes) -> dict:
+    """Décode la caractéristique Treadmill Data (0x2ACD).
+
+    Les champs présents dépendent des bits de drapeaux, et ils se suivent dans un
+    ordre fixe : on avance donc un curseur plutôt que de lire à positions fixes.
+    """
+    if len(data) < 2:
+        return {}
+    flags = struct.unpack_from("<H", data, 0)[0]
+    i = 2
+    out = {}
+
+    def u8():
+        nonlocal i
+        v = data[i]
+        i += 1
+        return v
+
+    def u16():
+        nonlocal i
+        v = struct.unpack_from("<H", data, i)[0]
+        i += 2
+        return v
+
+    def s16():
+        nonlocal i
+        v = struct.unpack_from("<h", data, i)[0]
+        i += 2
+        return v
+
+    def u24():
+        nonlocal i
+        v = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16)
+        i += 3
+        return v
+
+    # bit 0 : More Data (1 = vitesse instantanée absente)
+    if not flags & 0x0001:
+        if i + 2 <= len(data):
+            out["speed_kmh"] = round(u16() / 100.0, 2)
+
+    # bit 1 : vitesse moyenne
+    if flags & 0x0002 and i + 2 <= len(data):
+        out["avg_speed_kmh"] = round(u16() / 100.0, 2)
+
+    # bit 2 : distance totale, en mètres
+    if flags & 0x0004 and i + 3 <= len(data):
+        out["distance_m"] = u24()
+
+    # bit 3 : inclinaison (0,1 %) puis angle de rampe (0,1°)
+    if flags & 0x0008 and i + 4 <= len(data):
+        out["incline_pct"] = round(s16() / 10.0, 1)
+        out["ramp_angle_deg"] = round(s16() / 10.0, 1)
+
+    # bit 4 : dénivelé positif puis négatif (0,1 m)
+    if flags & 0x0010 and i + 4 <= len(data):
+        i += 4
+
+    # bit 5 : allure instantanée (0,1 min/km)
+    if flags & 0x0020 and i + 1 <= len(data):
+        v = u8()
+        out["pace_raw"] = v
+
+    # bit 6 : allure moyenne
+    if flags & 0x0040 and i + 1 <= len(data):
+        u8()
+
+    # bit 7 : énergie dépensée (kcal)
+    if flags & 0x0080 and i + 2 <= len(data):
+        out["calories"] = u16()
+
+    # bit 8 : fréquence cardiaque
+    if flags & 0x0100 and i + 1 <= len(data):
+        out["heart_rate"] = u8()
+
+    # bit 9 : MET
+    if flags & 0x0200 and i + 1 <= len(data):
+        out["met"] = round(u8() / 10.0, 1)
+
+    # bit 10 : temps écoulé (s)
+    if flags & 0x0400 and i + 2 <= len(data):
+        out["elapsed_s"] = u16()
+
+    # bit 11 : temps restant
+    if flags & 0x0800 and i + 2 <= len(data):
+        u16()
+
+    return out
+
+
+def alloue(ws):
+    clients.add(ws)
+
+
+def libere(ws):
+    clients.discard(ws)
+
+
+async def diffuser():
+    """Envoie l'état à tous les clients OBS connectés, 5 fois par seconde.
+    On envoie même sans changement : l'overlay reste simple."""
+    while True:
+        if clients:
+            message = json.dumps(etat)
+            morts = []
+            for ws in list(clients):
+                try:
+                    await ws.send(message)
+                except Exception:
+                    morts.append(ws)
+            for ws in morts:
+                clients.discard(ws)
+        await asyncio.sleep(0.2)
+
+
+async def traiter_controle(_handle, data: bytearray):
+    """Réponse du Control Point : 0x80 = réponse, puis opcode, puis code résultat.
+    0x01 = succès, 0x02 = non supporté, 0x03 = paramètre invalide, 0x04 = échec,
+    0x05 = contrôle non accordé."""
+    codes = {0x01: "succès", 0x02: "non supporté", 0x03: "paramètre invalide",
+             0x04: "échec", 0x05: "contrôle non accordé"}
+    if len(data) >= 3 and data[0] == 0x80:
+        opcode, resultat = data[1], data[2]
+        print(f"  Control Point → opcode 0x{opcode:02x} : {codes.get(resultat, resultat)}", flush=True)
+
+
+async def traiter_notification(_handle, data: bytearray):
+    maj = parse_treadmill(bytes(data))
+    if not maj:
+        return
+    etat.update(maj)
+    if etat["speed_kmh"] > 0:
+        # allure en min/km, calculée depuis la vitesse (plus fiable que le champ FTMS)
+        etat["pace_min_km"] = round(60.0 / etat["speed_kmh"], 2)
+
+
+async def boucle_tapis(nom_filtre=None, demande_controle=False):
+    """Scanne, se connecte, et se reconnecte en boucle si la liaison tombe."""
+    while True:
+        try:
+            print("Scan Bluetooth…", flush=True)
+            appareils = await BleakScanner.discover(timeout=8, return_adv=True)
+            cible = None
+            for device, adv in appareils.values():
+                services = [u.lower() for u in (adv.service_uuids or [])]
+                nom = device.name or ""
+                if nom_filtre and nom_filtre.lower() not in nom.lower():
+                    continue
+                if FTMS_SERVICE in services or "treadmill" in nom.lower() or "matrix" in nom.lower():
+                    cible = device
+                    break
+            if cible is None:
+                print("Aucun tapis FTMS trouvé. Vérifie qu'il est allumé et à portée.", flush=True)
+                await asyncio.sleep(5)
+                continue
+
+            print(f"Connexion à {cible.name or cible.address}…", flush=True)
+            async with BleakClient(cible) as client:
+                etat["connected"] = True
+                etat["device"] = cible.name or cible.address
+                print("Connecté. En attente des données de course.", flush=True)
+                await client.start_notify(TREADMILL_DATA, traiter_notification)
+                if demande_controle:
+                    try:
+                        await client.start_notify(CONTROL_POINT, traiter_controle)
+                        # 0x00 = Request Control. Aucun ordre de mouvement n'est envoyé.
+                        await client.write_gatt_char(CONTROL_POINT, bytearray([0x00]), response=True)
+                        print("Demande de contrôle envoyée (lecture seule, pas de mouvement).", flush=True)
+                    except Exception as exc:
+                        print(f"Contrôle FTMS indisponible : {exc}", flush=True)
+                while client.is_connected:
+                    await asyncio.sleep(1)
+        except Exception as exc:
+            print(f"Liaison perdue ou erreur : {exc}", flush=True)
+        finally:
+            etat["connected"] = False
+            etat["speed_kmh"] = 0.0
+        await asyncio.sleep(3)
+
+
+async def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--name", help="filtre sur une partie du nom de l'appareil")
+    parser.add_argument("--list", action="store_true", help="liste les appareils à portée")
+    parser.add_argument("--control", action="store_true",
+                        help="demande le contrôle FTMS (certaines machines n'émettent qu'après)")
+    args = parser.parse_args()
+
+    if args.list:
+        appareils = await BleakScanner.discover(timeout=8, return_adv=True)
+        for device, adv in appareils.values():
+            services = ",".join(adv.service_uuids or []) or "-"
+            marque = "  <-- FTMS" if FTMS_SERVICE in [u.lower() for u in (adv.service_uuids or [])] else ""
+            print(f"{device.address}  {device.name or '(sans nom)':30} {services}{marque}")
+        return
+
+    async def gerer(ws):
+        alloue(ws)
+        try:
+            await ws.wait_closed()
+        finally:
+            libere(ws)
+
+    async with websockets.serve(gerer, "127.0.0.1", WS_PORT):
+        print(f"WebSocket prêt sur ws://127.0.0.1:{WS_PORT}", flush=True)
+        await asyncio.gather(diffuser(), boucle_tapis(args.name, args.control))
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        sys.exit(0)

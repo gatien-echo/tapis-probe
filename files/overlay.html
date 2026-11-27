@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Overlay tapis — Food&Flight</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --accent:#006fa0;
+    --accent2:#009fe3;
+    --fg:#f5f7f9;
+    --muted:#9fb0bd;
+    --panel:rgba(12,20,28,.82);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:transparent;overflow:hidden}
+  body{
+    font-family:'Inter',system-ui,sans-serif;
+    color:var(--fg);
+    display:inline-block;
+    padding:8px;
+  }
+  .barre{
+    display:flex;align-items:stretch;gap:0;
+    background:var(--panel);
+    border-left:6px solid var(--accent);
+    border-radius:14px;
+    padding:16px 22px;
+    backdrop-filter:blur(6px);
+    box-shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  .cellule{
+    padding:0 22px;
+    display:flex;flex-direction:column;justify-content:center;
+    border-right:1px solid rgba(255,255,255,.10);
+  }
+  .cellule:last-child{border-right:none}
+  .label{
+    font-size:12px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--muted);font-weight:600;margin-bottom:4px;
+  }
+  .valeur{
+    font-family:'Barlow Condensed',sans-serif;
+    font-weight:700;font-size:52px;line-height:.95;
+    font-variant-numeric:tabular-nums;
+  }
+  .valeur .unite{
+    font-size:22px;font-weight:600;color:var(--muted);margin-left:6px;
+  }
+  .grande .valeur{font-size:72px;color:var(--accent2)}
+  .etat{
+    align-self:center;margin-left:14px;
+    display:flex;align-items:center;gap:8px;
+    font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+  }
+  .pastille{width:9px;height:9px;border-radius:50%;background:#8b1f1f}
+  .pastille.on{background:#22c55e;box-shadow:0 0 10px #22c55e88}
+  .en-pause .valeur{opacity:.55}
+</style>
+</head>
+<body>
+  <div class="barre" id="barre">
+    <div class="cellule grande">
+      <div class="label">Vitesse</div>
+      <div class="valeur" id="vitesse">0,0<span class="unite">km/h</span></div>
+    </div>
+    <div class="cellule">
+      <div class="label">Distance</div>
+      <div class="valeur" id="distance">0,00<span class="unite">km</span></div>
+    </div>
+    <div class="cellule">
+      <div class="label">Allure</div>
+      <div class="valeur" id="allure">—<span class="unite">/km</span></div>
+    </div>
+    <div class="cellule">
+      <div class="label">Temps</div>
+      <div class="valeur" id="temps">00:00</div>
+    </div>
+    <div class="cellule">
+      <div class="label">Inclinaison</div>
+      <div class="valeur" id="pente">0,0<span class="unite">%</span></div>
+    </div>
+    <div class="cellule">
+      <div class="label">Calories</div>
+      <div class="valeur" id="calories">0<span class="unite">kcal</span></div>
+    </div>
+    <div class="etat">
+      <span class="pastille" id="pastille"></span>
+      <span id="texte-etat">hors ligne</span>
+    </div>
+  </div>
+
+<script>
+  const WS_URL = 'ws://127.0.0.1:8899';
+  const $ = (id) => document.getElementById(id);
+  let ws = null;
+  let dernierMessage = 0;
+
+  // formate un nombre à la française : virgule décimale
+  const fr = (n, d = 1) => Number(n || 0).toFixed(d).replace('.', ',');
+
+  function afficher(d) {
+    $('vitesse').innerHTML = fr(d.speed_kmh, 1) + '<span class="unite">km/h</span>';
+    $('distance').innerHTML = fr((d.distance_m || 0) / 1000, 2) + '<span class="unite">km</span>';
+
+    // allure : min:sec par km, calculée depuis la vitesse
+    const allure = $('allure');
+    if (d.speed_kmh > 0.3) {
+      const secParKm = 3600 / d.speed_kmh;
+      const min = Math.floor(secParKm / 60);
+      const sec = Math.round(secParKm % 60);
+      allure.innerHTML = `${min}:${String(sec).padStart(2, '0')}<span class="unite">/km</span>`;
+    } else {
+      allure.innerHTML = '—<span class="unite">/km</span>';
+    }
+
+    const t = Math.floor(d.elapsed_s || 0);
+    $('temps').textContent =
+      `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+
+    $('pente').innerHTML = fr(d.incline_pct, 1) + '<span class="unite">%</span>';
+    $('calories').innerHTML = String(d.calories || 0) + '<span class="unite">kcal</span>';
+
+    // état visuel : en course ou à l'arrêt
+    $('barre').classList.toggle('en-pause', !(d.speed_kmh > 0.3));
+  }
+
+  function connecter() {
+    ws = new WebSocket(WS_URL);
+
+    ws.onopen = () => {
+      $('pastille').classList.add('on');
+      $('texte-etat').textContent = 'en direct';
+    };
+
+    ws.onmessage = (evt) => {
+      dernierMessage = Date.now();
+      try { afficher(JSON.parse(evt.data)); } catch (e) { /* trame incomplète */ }
+    };
+
+    ws.onclose = () => {
+      $('pastille').classList.remove('on');
+      $('texte-etat').textContent = 'hors ligne';
+      setTimeout(connecter, 2000);
+    };
+
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
+  }
+
+  // si le script Python s'arrête, on repasse en "hors ligne" au bout de 3 s
+  setInterval(() => {
+    if (dernierMessage && Date.now() - dernierMessage > 3000) {
+      $('pastille').classList.remove('on');
+      $('texte-etat').textContent = 'hors ligne';
+    }
+  }, 1000);
+
+  connecter();
+</script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+# Kit tapis de course → OBS
+
+Lit un tapis équipé du profil Bluetooth **FTMS** et publie les données en
+WebSocket local pour OBS.
+
+## Installation (Windows)
+
+1. **Python** : installe-le depuis https://www.python.org/downloads/ en cochant
+   **Add python.exe to PATH**.
+2. Décompresse ce dossier où tu veux, par exemple `C:\tapis`.
+3. Double-clique **installation.bat**. Il crée un environnement et installe
+   `bleak` et `websockets`. À faire une seule fois.
+
+## Utilisation
+
+1. Branche le dongle Bluetooth, allume le tapis, **démarre la ceinture**
+   quelques secondes (certaines consoles n'émettent qu'en séance).
+2. Double-clique **demarrer.bat**.
+   - Il liste d'abord les appareils à portée : cherche une ligne avec
+     `00001826-0000-1000-8000-00805f9b34fb` dans les services.
+   - Puis il se connecte, demande le contrôle FTMS et publie les données.
+3. Le flux est disponible sur `ws://127.0.0.1:8899`.
+
+Dans OBS : source **Navigateur** → fichier local `overlay.html` → 1920 × 1080.
+
+## Ce que le script envoie
+
+```json
+{
+  "speed_kmh": 12.4,
+  "distance_m": 4820,
+  "incline_pct": 3.5,
+  "calories": 312,
+  "elapsed_s": 1394,
+  "heart_rate": 148,
+  "pace_min_km": 4.84
+}
+```
+
+Les champs absents de la trame FTMS ne sont pas émis.
+
+## Ligne de commande
+
+```
+venv\Scripts\python ble_ftms.py --list       # appareils à portée
+venv\Scripts\python ble_ftms.py             # connexion et lecture
+venv\Scripts\python ble_ftms.py --control   # demande le contrôle FTMS d'abord
+venv\Scripts\python ble_ftms.py --name Matrix   # filtre sur le nom
+```
+
+## Sécurité
+
+`--control` envoie **uniquement** une demande de contrôle (`0x00`). Le script
+n'envoie jamais d'ordre de démarrage, d'arrêt ou de vitesse. Avec le contrôle
+FTMS activé sur la console, n'importe quelle application à portée peut en
+revanche commander la ceinture : désactive l'option quand vous avez terminé.
+
+## Si le tapis n'apparaît pas
+
+- Vérifie que le dongle est bien reconnu (Gestionnaire de périphériques).
+- Éteins et rallume le tapis, relance `--list`.
+- Certaines consoles n'exposent FTMS que pendant une séance : lance la ceinture
+  avant de scanner.
+- Si le tapis n'expose pas FTMS du tout, il faudra passer par la carte de
+  puissance (port CSAFE ou écoute du lien série).
