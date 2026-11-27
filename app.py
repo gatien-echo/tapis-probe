@@ -54,6 +54,79 @@ const PORTS = [80, 81, 443, 3000, 3001, 4000, 5000, 5001, 5555, 6000, 7000,
 const CHEMINS = ["/", "/api", "/api/status", "/api/data", "/status", "/state",
                  "/data", "/info", "/metrics", "/workout", "/treadmill", "/v1/status"];
 const journal = document.getElementById("journal");
+
+// Un WebView Android peut exposer un pont natif (addJavascriptInterface) :
+// l'interface HTML parle alors au Java sans passer par le réseau.
+function chercherPont() {
+  const connus = new Set(["window","self","document","name","location","customElements","history",
+    "locationbar","menubar","personalbar","scrollbars","statusbar","toolbar","status","closed",
+    "frames","length","top","opener","parent","frameElement","navigator","origin","external",
+    "screen","innerWidth","innerHeight","scrollX","pageXOffset","scrollY","pageYOffset",
+    "visualViewport","screenX","screenY","outerWidth","outerHeight","devicePixelRatio",
+    "clientInformation","screenLeft","screenTop","defaultStatus","defaultstatus","styleMedia",
+    "onbeforexrselect","onabort","onbeforeinput","onblur","oncancel","oncanplay","oncanplaythrough",
+    "onchange","onclick","onclose","oncontextlost","oncontextmenu","oncontextrestored","oncuechange",
+    "ondblclick","ondrag","ondragend","ondragenter","ondragleave","ondragover","ondragstart","ondrop",
+    "ondurationchange","onemptied","onended","onerror","onfocus","onformdata","oninput","oninvalid",
+    "onkeydown","onkeypress","onkeyup","onload","onloadeddata","onloadedmetadata","onloadstart",
+    "onmousedown","onmouseenter","onmouseleave","onmousemove","onmouseout","onmouseover","onmouseup",
+    "onmousewheel","onpause","onplay","onplaying","onprogress","onratechange","onreset","onresize",
+    "onscroll","onsecuritypolicyviolation","onseeked","onseeking","onselect","onslotchange","onstalled",
+    "onsubmit","onsuspend","ontimeupdate","ontoggle","onvolumechange","onwaiting","onwebkitanimationend",
+    "onwebkitanimationiteration","onwebkitanimationstart","onwebkittransitionend","onwheel","onauxclick",
+    "ongotpointercapture","onlostpointercapture","onpointerdown","onpointermove","onpointerrawupdate",
+    "onpointerup","onpointercancel","onselectstart","onselectionchange","onanimationend","onanimationiteration",
+    "onanimationstart","ontransitionrun","ontransitionstart","ontransitionend","ontransitioncancel",
+    "onafterprint","onbeforeprint","onbeforeunload","onhashchange","onlanguagechange","onmessage",
+    "onmessageerror","onoffline","ononline","onpagehide","onpagereveal","onpageshow","onpageswap",
+    "onpopstate","onrejectionhandled","onstorage","onunhandledrejection","onunload","crossOriginIsolated",
+    "scheduler","cookieStore","performance","atob","btoa","fetch","setTimeout","clearTimeout","setInterval",
+    "clearInterval","queueMicrotask","structuredClone","requestAnimationFrame","cancelAnimationFrame",
+    "requestIdleCallback","cancelIdleCallback","getComputedStyle","matchMedia","moveBy","moveTo","resizeBy",
+    "resizeTo","scroll","scrollBy","scrollTo","getSelection","find","webkitRequestAnimationFrame",
+    "webkitCancelAnimationFrame","webkitCancelRequestAnimationFrame","chrome","caches","cookieStore",
+    "ondevicemotion","ondeviceorientation","ondeviceorientationabsolute","launchQueue","sharedStorage",
+    "documentPictureInPicture","webkitstorageinfo","localStorage","sessionStorage","indexedDB","crypto",
+    "CSS","customElements","trustedTypes","app","Native","Android","JHT","jht","matrix","Matrix",
+    "treadmill","control","bridge","jsInterface","JSInterface","console","frames","Math","JSON"]);
+  const bruit = new Set(["globalThis","Intl","Atomics","Reflect","Temporal","WebAssembly",
+    "BigInt","WeakRef","FinalizationRegistry","SharedArrayBuffer","Temporal",
+    "TextEncoder","TextDecoder","URL","URLSearchParams","Blob","File","FormData",
+    "Headers","Request","Response","AbortController","AbortSignal","EventSource",
+    "MessageChannel","MessagePort","ReadableStream","WritableStream","TransformStream",
+    "CompressionStream","DecompressionStream","BroadcastChannel","Notification",
+    "PaymentRequest","Image","Audio","Path2D","OffscreenCanvas","DOMRect","DOMPoint",
+    "DOMMatrix","CSSStyleSheet","Screen","VisualViewport","Storage","IDBFactory"]);
+  const suspects = [];
+  for (const cle of Object.getOwnPropertyNames(window)) {
+    if (connus.has(cle) || bruit.has(cle)) continue;
+    try {
+      const v = window[cle];
+      const t = typeof v;
+      // les constructeurs (nom en majuscule) sont du bruit : un pont natif est un objet
+      if (t === "function" && /^[A-Z]/.test(cle)) continue;
+      if (t === "object" || t === "function") {
+        const methodes = [];
+        if (v && typeof v === "object") {
+          for (const m of Object.getOwnPropertyNames(v)) {
+            if (typeof v[m] === "function") methodes.push(m);
+          }
+        }
+        suspects.push({ nom: cle, type: t, methodes: methodes.slice(0, 25) });
+      }
+    } catch (e) {}
+  }
+  // noms fréquents de ponts natifs, même si énumérés ailleurs
+  for (const nom of ["Android","Native","app","JHT","jht","Matrix","matrix","treadmill",
+                     "control","Control","bridge","Bridge","jsBridge","JSBridge"]) {
+    if (window[nom] && !suspects.some(s => s.nom === nom)) {
+      const methodes = [];
+      try { for (const m of Object.getOwnPropertyNames(window[nom])) if (typeof window[nom][m] === "function") methodes.push(m); } catch (e) {}
+      suspects.push({ nom, type: typeof window[nom], methodes: methodes.slice(0, 25) });
+    }
+  }
+  return suspects;
+}
 const resultats = { ports: [], services: [], userAgent: navigator.userAgent, date: new Date().toISOString() };
 
 function log(txt, classe) {
@@ -102,15 +175,40 @@ function testerWS(port) {
   });
 }
 
-(async () => {
-  log("Scan du localhost de la console…");
-  for (const port of PORTS) {
-    if (await tenter(port)) {
-      log(`  port ${port} ouvert`, "ok");
-      resultats.ports.push(port);
-    }
+async function scanComplet(debut, fin) {
+  // balayage par lots : Chrome limite les connexions simultanées par hôte
+  const LOT = 150;
+  let trouves = [];
+  for (let base = debut; base <= fin; base += LOT) {
+    const lot = [];
+    for (let p = base; p < Math.min(base + LOT, fin + 1); p++) lot.push(p);
+    const res = await Promise.all(lot.map(async (p) => ((await tenter(p)) ? p : null)));
+    trouves = trouves.concat(res.filter(Boolean));
+    if ((base - debut) % 3000 === 0) log(`  … ${base} ports testés`, "non");
   }
-  if (!resultats.ports.length) log("  aucun port ouvert sur cette liste", "non");
+  return trouves;
+}
+
+(async () => {
+  const params = new URLSearchParams(location.search);
+  const complet = params.get("full") === "1";
+  const borneMin = parseInt(params.get("from") || "1", 10);
+  const borneMax = parseInt(params.get("to") || "65535", 10);
+
+  if (complet) {
+    log(`Scan COMPLET des ports ${borneMin} à ${borneMax}… (quelques minutes)`);
+    resultats.ports = await scanComplet(borneMin, borneMax);
+    log(resultats.ports.length ? `  ports trouvés : ${resultats.ports.join(", ")}` : "  aucun port ouvert sur toute la plage", resultats.ports.length ? "trouve" : "non");
+  } else {
+    log("Scan du localhost de la console…");
+    for (const port of PORTS) {
+      if (await tenter(port)) {
+        log(`  port ${port} ouvert`, "ok");
+        resultats.ports.push(port);
+      }
+    }
+    if (!resultats.ports.length) log("  aucun port ouvert sur cette liste", "non");
+  }
 
   for (const port of resultats.ports) {
     if (await testerWS(port)) {
@@ -136,6 +234,15 @@ function testerWS(port) {
       log(`  port ${port} : ouvert mais illisible (CORS)`, "non");
       resultats.services.push({ port, chemin: "(cors)", statut: "bloqué", corps: "", mots: [] });
     }
+  }
+
+  const ponts = chercherPont();
+  resultats.ponts = ponts;
+  if (ponts.length) {
+    log("Ponts JavaScript détectés :", "trouve");
+    for (const p of ponts) log(`  window.${p.nom} (${p.type})${p.methodes.length ? " : " + p.methodes.join(", ") : ""}`, "trouve");
+  } else {
+    log("Aucun pont JavaScript exposé à cette page", "non");
   }
 
   log("Envoi du rapport…", "titre");
@@ -174,18 +281,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(donnees)
 
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        chemin = self.path.split("?")[0]
+        if chemin in ("/", "/index.html"):
             self._envoyer(200, PAGE, "text/html; charset=utf-8")
-        elif self.path.startswith("/dernier"):
+        elif chemin.startswith("/dernier"):
             with VERROU:
                 dernier = RAPPORTS[-1] if RAPPORTS else {"erreur": "aucun rapport reçu"}
             self._envoyer(200, json.dumps(dernier, ensure_ascii=False, indent=2))
-        elif self.path.startswith("/rapports"):
+        elif chemin.startswith("/rapports"):
             with VERROU:
                 liste = [{"recu_le": r.get("recu_le"), "ports": r.get("ports"),
                           "agent": r.get("userAgent")} for r in RAPPORTS]
             self._envoyer(200, json.dumps(liste, ensure_ascii=False, indent=2))
-        elif self.path.startswith("/sante"):
+        elif chemin.startswith("/sante"):
             self._envoyer(200, json.dumps({"ok": True, "rapports": len(RAPPORTS)}))
         else:
             self._envoyer(404, json.dumps({"erreur": "chemin inconnu"}))
