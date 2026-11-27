@@ -13,6 +13,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+echo OK.
 
 echo.
 echo === Etape 1 : appareils Bluetooth a portee ===
@@ -21,13 +22,23 @@ echo.
 %PYEXE% ble_ftms.py --list
 echo.
 echo ================================================================
-echo Si le tapis apparait ci-dessus avec 00001826 dans les services,
-echo appuie sur une touche pour te connecter.
-echo Sinon : verifie le dongle, rallume le tapis, ou lance la ceinture.
+echo Les adresses aleatoires sont des telephones ou des ecouteurs.
+echo Le tapis a une adresse FIXE. Appuie sur une touche pour lancer
+echo la recherche, qui se connectera a chaque appareil pour trouver
+echo celui qui expose FTMS (00001826).
 echo ================================================================
 pause
 
 echo.
-echo === Etape 2 : connexion et lecture ===
+echo === Etape 2 : recherche du tapis ===
+%PYEXE% ble_ftms.py --probe
+echo.
+echo Si le tapis a ete trouve, note son adresse MAC et appuie sur
+echo une touche pour lancer la lecture avec le controle FTMS.
+echo (La commande exacte s'affiche juste au-dessus.)
+pause
+
+echo.
+echo === Etape 3 : lecture et flux pour OBS ===
 %PYEXE% ble_ftms.py --control
 pause
