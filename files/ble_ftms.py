@@ -43,6 +43,8 @@ WS_PORT = 8899
 NB_TRAMES = 0
 DERNIERE_TRAME = 0.0
 VERBOSE = False
+CSV_CHEMIN = None
+TRAME_PRECEDENTE = b""
 
 # état partagé, remis à zéro à chaque connexion
 etat = {
@@ -190,8 +192,20 @@ async def traiter_notification(_handle, data: bytearray):
     NB_TRAMES += 1
     DERNIERE_TRAME = asyncio.get_running_loop().time()
     if VERBOSE:
+        global TRAME_PRECEDENTE
         hexa = " ".join(f"{b:02x}" for b in data)
-        print(f"  trame #{NB_TRAMES} ({len(data)} o) : {hexa}", flush=True)
+        # octets qui ont changé depuis la trame précédente : c'est là que se
+        # cachent la vitesse et la distance
+        changes = []
+        if TRAME_PRECEDENTE and len(TRAME_PRECEDENTE) == len(data):
+            changes = [i for i in range(len(data)) if data[i] != TRAME_PRECEDENTE[i]]
+        TRAME_PRECEDENTE = bytes(data)
+        delta = f"  Δ {changes}" if changes else ""
+        print(f"  trame #{NB_TRAMES} ({len(data)} o) : {hexa}{delta}", flush=True)
+    if CSV_CHEMIN:
+        import time as _t
+        with open(CSV_CHEMIN, "a", encoding="utf-8") as f:
+            f.write(f"{_t.time():.3f};" + " ".join(f"{b:02x}" for b in data) + "\n")
     maj = parse_treadmill(bytes(data))
     if not maj:
         return
@@ -490,8 +504,9 @@ async def cibler(adresse, tentative_max=4, controle=True):
                             print(f"  … connecté depuis {tours} s, aucune trame reçue", flush=True)
                         else:
                             print(f"  … {NB_TRAMES} trame(s) reçue(s), en cours", flush=True)
-                print("  Déconnecté.", flush=True)
-                return True
+                print("  Déconnecté — nouvelle tentative.", flush=True)
+                await asyncio.sleep(3)
+                continue
         except Exception as exc:
             print(f"  échec : {type(exc).__name__} — {exc}", flush=True)
             await asyncio.sleep(2)
@@ -508,6 +523,8 @@ async def main():
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
     parser.add_argument("--target", help="adresse MAC à cibler avec redécouverte et tentatives")
+    parser.add_argument("--csv", metavar="CHEMIN",
+                        help="enregistre chaque trame dans un fichier CSV")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="affiche chaque trame reçue en hexadécimal")
     parser.add_argument("--sniff", metavar="ADRESSE",
@@ -517,8 +534,9 @@ async def main():
     args = parser.parse_args()
 
     # en mode ciblé, on veut toujours voir les trames : c'est le mode diagnostic
-    global VERBOSE
+    global VERBOSE, CSV_CHEMIN
     VERBOSE = bool(args.verbose or args.target)
+    CSV_CHEMIN = args.csv
 
     if args.list:
         appareils = await BleakScanner.discover(timeout=10, return_adv=True)
