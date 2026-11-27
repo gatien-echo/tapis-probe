@@ -474,7 +474,12 @@ class Handler(BaseHTTPRequestHandler):
             memoire = io.BytesIO()
             with zipfile.ZipFile(memoire, "w", zipfile.ZIP_DEFLATED) as z:
                 for nom in sorted(os.listdir(DOSSIER_FICHIERS)):
-                    z.write(os.path.join(DOSSIER_FICHIERS, nom), nom)
+                    chemin_fichier = os.path.join(DOSSIER_FICHIERS, nom)
+                    if not os.path.isfile(chemin_fichier):
+                        continue
+                    if nom.endswith(".pyc"):
+                        continue
+                    z.write(chemin_fichier, nom)
             donnees = memoire.getvalue()
             self.send_response(200)
             self.send_header("Content-Type", "application/zip")
