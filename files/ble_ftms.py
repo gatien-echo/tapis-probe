@@ -620,9 +620,9 @@ async def auto_connect(controle=False, max_essais=6):
     """Trouve le tapis sans connaître son adresse, et se reconnecte tout seul.
 
     L'adresse change (privée résolvable), donc on identifie la machine par son
-    numéro de série, mémorisé après la première connexion réussie. À chaque
-    coupure — y compris la remise à zéro des deux heures — le script relance un
-    scan et reprend la lecture sans intervention.
+    numéro de série, mémorisé après la première connexion réussie. Quand
+    plusieurs tapis FTMS sont à portée, seul le numéro de série permet de
+    distinguer le bon : on les interroge du plus proche au plus loin.
     """
     while True:
         etat["connected"] = False
@@ -633,54 +633,69 @@ async def auto_connect(controle=False, max_essais=6):
             await asyncio.sleep(5)
             continue
 
-        classement = []
+        candidats = []
         for device, adv in appareils.values():
             annonce = FTMS_SERVICE in [u.lower() for u in (adv.service_uuids or [])]
-            classement.append((annonce, adv.rssi, device))
-        # ceux qui annoncent FTMS d'abord, puis les plus proches
-        classement.sort(key=lambda x: (not x[0], -x[1]))
-        candidats = [c[2] for c in classement[:max_essais]]
+            candidats.append({"device": device, "rssi": adv.rssi, "ftms": annonce})
 
-        if not candidats:
-            print("  aucun appareil à portée, nouvelle tentative dans 5 s", flush=True)
-            await asyncio.sleep(5)
-            continue
+        # on ne tente que les appareils qui annoncent FTMS ; s'il n'y en a aucun,
+        # on se rabat sur les plus proches
+        ftms = [c for c in candidats if c["ftms"]]
+        if ftms:
+            retenus = sorted(ftms, key=lambda c: -c["rssi"])[:max_essais]
+            print(f"  {len(ftms)} appareil(s) FTMS à portée — interrogation du plus proche au plus loin",
+                  flush=True)
+        else:
+            retenus = sorted(candidats, key=lambda c: -c["rssi"])[:max_essais]
+            if not retenus:
+                print("  aucun appareil à portée, nouvelle tentative dans 5 s", flush=True)
+                await asyncio.sleep(5)
+                continue
+            print(f"  aucun appareil FTMS annoncé — essai des {len(retenus)} plus proches",
+                  flush=True)
 
-        print(f"  {len(candidats)} candidat(s) : "
-              + ", ".join(d.address for d in candidats), flush=True)
-
-        for device in candidats:
-            serie = None
+        serie_attendue = CUMUL.get("serie")
+        trouve = False
+        for c in retenus:
+            device = c["device"]
             try:
-                async with BleakClient(device, timeout=15) as client:
+                async with BleakClient(device, timeout=12) as client:
                     serie = await lire_serie(client)
-                    attendue = CUMUL.get("serie")
-                    if attendue and serie and serie != attendue:
-                        continue  # ce n'est pas notre tapis
-                    if serie and not attendue:
+                    if serie_attendue and serie and serie != serie_attendue:
+                        print(f"  {device.address} (rssi {c['rssi']}) : série {serie} — ignoré",
+                              flush=True)
+                        continue
+                    if serie and not serie_attendue:
                         CUMUL["serie"] = serie
                         sauver_cumul(force=True)
-                        print(f"  tapis identifié : série {serie}", flush=True)
+                        print(f"  série mémorisée : {serie}", flush=True)
 
+                    trouve = True
                     etat["connected"] = True
                     etat["device"] = serie or device.address
-                    print(f"  connecté à {device.address}"
-                          + (f" (série {serie})" if serie else "")
+                    print(f"  CONNECTÉ à {device.address}"
+                          + (f" — série {serie}" if serie else "")
                           + " — lecture en cours", flush=True)
                     await client.start_notify(TREADMILL_DATA, traiter_notification)
 
                     while client.is_connected:
                         await asyncio.sleep(1)
             except Exception as exc:
-                # un candidat qui n'est pas le tapis échoue souvent : on passe
-                if serie is None:
+                if not trouve:
                     continue
                 print(f"  liaison perdue ({type(exc).__name__}) — reconnexion", flush=True)
 
-            etat["connected"] = False
-            print("  déconnecté, nouvelle recherche dans 5 s", flush=True)
-            await asyncio.sleep(5)
-            break
+            if trouve:
+                etat["connected"] = False
+                print("  déconnecté, recherche dans 5 s", flush=True)
+                await asyncio.sleep(5)
+                break
+
+        if not trouve:
+            attendue = serie_attendue or "aucune série mémorisée"
+            print(f"  tapis non trouvé sur ce cycle ({attendue}) — nouvelle tentative dans 8 s",
+                  flush=True)
+            await asyncio.sleep(8)
 
 
 async def main():
@@ -693,6 +708,8 @@ async def main():
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
     parser.add_argument("--target", help="adresse MAC à cibler avec redécouverte et tentatives")
+    parser.add_argument("--oublier", action="store_true",
+                        help="efface le numéro de série mémorisé (changement de tapis)")
     parser.add_argument("--total", metavar="KM",
                         help="fixe le cumul de distance en km (ex: 16,6) puis quitte")
     parser.add_argument("--serie", metavar="NUMERO",
@@ -727,6 +744,12 @@ async def main():
         print("\nAstuce : le tapis a une adresse FIXE. Les adresses aléatoires sont")
         print("des téléphones, écouteurs ou montres. Pour tester un appareil :")
         print("    python ble_ftms.py --probe")
+        return
+
+    if args.oublier:
+        CUMUL["serie"] = None
+        sauver_cumul(force=True)
+        print("Numéro de série oublié : le prochain appareil connecté sera mémorisé.")
         return
 
     if args.total is not None:
