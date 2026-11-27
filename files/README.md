@@ -67,6 +67,29 @@ restent gérées pour les autres marques.
 
 Les champs absents de la trame FTMS ne sont pas émis.
 
+## Reconnexion automatique et cumul de distance
+
+Certaines salles coupent l'alimentation du tapis toutes les deux heures : la
+console redémarre, son adresse Bluetooth change, et sa distance repart de zéro.
+
+```
+venv\Scripts\python ble_ftms.py --auto
+```
+
+En mode `--auto`, le script scanne en boucle, identifie le tapis par son
+**numéro de série** (lu à la première connexion réussie et mémorisé), et se
+reconnecte seul après chaque coupure. Pour éviter toute ambiguïté au premier
+lancement, indiquez le numéro de série lu par `--target` :
+
+```
+venv\Scripts\python ble_ftms.py --auto --serie CTM757E2005K00010
+```
+
+La **distance cumulée** est conservée dans `etat-tapis.json`, à côté du script.
+À chaque trame, seul l'écart positif est ajouté : une remise à zéro de la console
+n'ajoute rien et ne fait pas perdre le total. Le fichier survit au redémarrage du
+PC. L'overlay affiche le cumul en grand et la distance de la séance en dessous.
+
 ## Ligne de commande
 
 ```

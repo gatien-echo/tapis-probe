@@ -71,7 +71,7 @@
       <span class="nombre" id="distance">0,00</span><span class="unite">km</span>
     </div>
     <div class="filet"></div>
-    <div class="allure">Allure <b id="allure">—</b> /km</div>
+    <div class="allure">Allure <b id="allure">—</b> /km &nbsp;·&nbsp; séance <b id="session">0,00</b> km</div>
   </div>
 
   <div class="bas">
@@ -93,7 +93,10 @@ const fr = (n, d = 1) => Number(n || 0).toFixed(d).replace(".", ",");
 let dernier = 0;
 
 function afficher(d) {
-  $("distance").textContent = fr((d.distance_m || 0) / 1000, 2);
+  const cumul = d.distance_total_m != null ? d.distance_total_m : d.distance_m;
+  $("distance").textContent = fr((cumul || 0) / 1000, 2);
+  const sess = $("session");
+  if (sess) sess.textContent = fr((d.distance_m || 0) / 1000, 2);
   $("vitesse").innerHTML = fr(d.speed_kmh, 1) + '<small>km/h</small>';
 
   const t = Math.floor(d.elapsed_s || 0);

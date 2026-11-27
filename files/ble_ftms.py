@@ -18,6 +18,8 @@ Sortie : ws://127.0.0.1:8899  (JSON, une trame par notification)
 """
 
 import argparse
+import os
+import time
 import asyncio
 import json
 import struct
@@ -54,11 +56,68 @@ etat = {
     "calories": 0,
     "elapsed_s": 0,
     "heart_rate": None,
+    "distance_total_m": 0,
     "connected": False,
     "device": None,
+    "session": 0,
 }
 
 clients = set()
+
+# --- cumul de distance, conservé entre deux lancements ---------------------------
+# La console remet sa distance à zéro quand elle redémarre (toutes les deux heures
+# chez certains clubs). On suit donc les écarts pour ne jamais compter deux fois,
+# et on écrit le total sur disque pour survivre à un redémarrage du PC.
+FICHIER_ETAT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "etat-tapis.json")
+
+
+def charger_cumul():
+    try:
+        with open(FICHIER_ETAT, encoding="utf-8") as f:
+            donnees = json.load(f)
+        return {
+            "serie": donnees.get("serie"),
+            "total_m": int(donnees.get("total_m", 0)),
+            "derniere_m": donnees.get("derniere_m"),
+            "session": int(donnees.get("session", 0)),
+        }
+    except Exception:
+        return {"serie": None, "total_m": 0, "derniere_m": None, "session": 0}
+
+
+CUMUL = charger_cumul()
+DERNIER_SAUVEGARDE = 0.0
+
+
+def sauver_cumul(force=False):
+    global DERNIER_SAUVEGARDE
+    maintenant = time.monotonic()
+    if not force and maintenant - DERNIER_SAUVEGARDE < 2.0:
+        return
+    DERNIER_SAUVEGARDE = maintenant
+    try:
+        with open(FICHIER_ETAT, "w", encoding="utf-8") as f:
+            json.dump(CUMUL, f)
+    except Exception as exc:
+        print(f"  (cumul non sauvegardé : {exc})", flush=True)
+
+
+def maj_cumul(distance_m):
+    """Ajoute uniquement l'écart positif depuis la dernière trame connue.
+
+    Un écart négatif signifie que la console a remis son compteur à zéro : on
+    reprend alors la nouvelle valeur comme point de départ, sans rien ajouter.
+    """
+    prec = CUMUL.get("derniere_m")
+    if prec is not None:
+        delta = distance_m - prec
+        if 0 <= delta < 1000:
+            CUMUL["total_m"] += delta
+    else:
+        CUMUL["session"] += 1
+    CUMUL["derniere_m"] = distance_m
+    sauver_cumul()
+    return CUMUL["total_m"]
 
 
 # --- format propriétaire Matrix -------------------------------------------------
@@ -244,6 +303,8 @@ async def traiter_notification(_handle, data: bytearray):
     if not maj:
         return
     etat.update(maj)
+    if "distance_m" in maj:
+        etat["distance_total_m"] = maj_cumul(int(maj["distance_m"]))
     if etat["speed_kmh"] > 0:
         # allure en min/km, calculée depuis la vitesse (plus fiable que le champ FTMS)
         etat["pace_min_km"] = round(60.0 / etat["speed_kmh"], 2)
@@ -547,6 +608,81 @@ async def cibler(adresse, tentative_max=4, controle=True):
     return False
 
 
+async def lire_serie(client):
+    try:
+        brut = await client.read_gatt_char("00002a25-0000-1000-8000-00805f9b34fb")
+        return brut.decode("utf-8", "replace").strip("\x00").strip()
+    except Exception:
+        return None
+
+
+async def auto_connect(controle=False, max_essais=6):
+    """Trouve le tapis sans connaître son adresse, et se reconnecte tout seul.
+
+    L'adresse change (privée résolvable), donc on identifie la machine par son
+    numéro de série, mémorisé après la première connexion réussie. À chaque
+    coupure — y compris la remise à zéro des deux heures — le script relance un
+    scan et reprend la lecture sans intervention.
+    """
+    while True:
+        etat["connected"] = False
+        try:
+            appareils = await BleakScanner.discover(timeout=6, return_adv=True)
+        except Exception as exc:
+            print(f"  scan impossible : {type(exc).__name__}", flush=True)
+            await asyncio.sleep(5)
+            continue
+
+        classement = []
+        for device, adv in appareils.values():
+            annonce = FTMS_SERVICE in [u.lower() for u in (adv.service_uuids or [])]
+            classement.append((annonce, adv.rssi, device))
+        # ceux qui annoncent FTMS d'abord, puis les plus proches
+        classement.sort(key=lambda x: (not x[0], -x[1]))
+        candidats = [c[2] for c in classement[:max_essais]]
+
+        if not candidats:
+            print("  aucun appareil à portée, nouvelle tentative dans 5 s", flush=True)
+            await asyncio.sleep(5)
+            continue
+
+        print(f"  {len(candidats)} candidat(s) : "
+              + ", ".join(d.address for d in candidats), flush=True)
+
+        for device in candidats:
+            serie = None
+            try:
+                async with BleakClient(device, timeout=15) as client:
+                    serie = await lire_serie(client)
+                    attendue = CUMUL.get("serie")
+                    if attendue and serie and serie != attendue:
+                        continue  # ce n'est pas notre tapis
+                    if serie and not attendue:
+                        CUMUL["serie"] = serie
+                        sauver_cumul(force=True)
+                        print(f"  tapis identifié : série {serie}", flush=True)
+
+                    etat["connected"] = True
+                    etat["device"] = serie or device.address
+                    print(f"  connecté à {device.address}"
+                          + (f" (série {serie})" if serie else "")
+                          + " — lecture en cours", flush=True)
+                    await client.start_notify(TREADMILL_DATA, traiter_notification)
+
+                    while client.is_connected:
+                        await asyncio.sleep(1)
+            except Exception as exc:
+                # un candidat qui n'est pas le tapis échoue souvent : on passe
+                if serie is None:
+                    continue
+                print(f"  liaison perdue ({type(exc).__name__}) — reconnexion", flush=True)
+
+            etat["connected"] = False
+            print("  déconnecté, nouvelle recherche dans 5 s", flush=True)
+            await asyncio.sleep(5)
+            break
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", help="filtre sur une partie du nom de l'appareil")
@@ -557,6 +693,10 @@ async def main():
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
     parser.add_argument("--target", help="adresse MAC à cibler avec redécouverte et tentatives")
+    parser.add_argument("--serie", metavar="NUMERO",
+                        help="numéro de série du tapis, pour ne jamais se tromper d'appareil")
+    parser.add_argument("--auto", action="store_true",
+                        help="trouve le tapis seul et se reconnecte après chaque coupure")
     parser.add_argument("--csv", metavar="CHEMIN",
                         help="enregistre chaque trame dans un fichier CSV")
     parser.add_argument("-v", "--verbose", action="store_true",
@@ -585,6 +725,27 @@ async def main():
         print("\nAstuce : le tapis a une adresse FIXE. Les adresses aléatoires sont")
         print("des téléphones, écouteurs ou montres. Pour tester un appareil :")
         print("    python ble_ftms.py --probe")
+        return
+
+    if args.serie:
+        CUMUL["serie"] = args.serie
+        sauver_cumul(force=True)
+
+    if args.auto:
+        async def gerer_auto(ws):
+            alloue(ws)
+            try:
+                await ws.wait_closed()
+            finally:
+                libere(ws)
+
+        async def servir_auto():
+            async with websockets.serve(gerer_auto, "127.0.0.1", WS_PORT):
+                print(f"WebSocket prêt sur ws://127.0.0.1:{WS_PORT}", flush=True)
+                print(f"Cumul de distance conservé : {CUMUL['total_m']} m", flush=True)
+                await asyncio.gather(diffuser(), auto_connect(args.control))
+
+        await servir_auto()
         return
 
     if args.sniff:

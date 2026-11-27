@@ -78,7 +78,8 @@ const fr = (n, d = 1) => Number(n || 0).toFixed(d).replace(".", ",");
 let dernier = 0;
 
 function afficher(d) {
-  $("distance").textContent = fr((d.distance_m || 0) / 1000, 2);
+  const cumul = d.distance_total_m != null ? d.distance_total_m : d.distance_m;
+  $("distance").textContent = fr((cumul || 0) / 1000, 2);
   $("vitesse").textContent = fr(d.speed_kmh, 1);
   const t = Math.floor(d.elapsed_s || 0);
   $("temps").textContent = String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
