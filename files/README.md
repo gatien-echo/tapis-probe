@@ -90,6 +90,17 @@ La **distance cumulée** est conservée dans `etat-tapis.json`, à côté du scr
 n'ajoute rien et ne fait pas perdre le total. Le fichier survit au redémarrage du
 PC. L'overlay affiche le cumul en grand et la distance de la séance en dessous.
 
+Pour repartir d'un cumul connu (reprise en cours de saison, remise à zéro) :
+
+```
+venv\Scripts\python ble_ftms.py --total 16,6
+```
+
+La valeur est en kilomètres, la virgule française est acceptée, et le script
+quitte après avoir écrit le fichier. Le cumul peut aussi être corrigé à la main
+dans `etat-tapis.json` (champ `total_m`, en mètres) — script arrêté, et sans
+toucher à `derniere_m`.
+
 ## Ligne de commande
 
 ```

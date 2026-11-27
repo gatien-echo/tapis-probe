@@ -693,6 +693,8 @@ async def main():
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
     parser.add_argument("--target", help="adresse MAC à cibler avec redécouverte et tentatives")
+    parser.add_argument("--total", metavar="KM",
+                        help="fixe le cumul de distance en km (ex: 16,6) puis quitte")
     parser.add_argument("--serie", metavar="NUMERO",
                         help="numéro de série du tapis, pour ne jamais se tromper d'appareil")
     parser.add_argument("--auto", action="store_true",
@@ -725,6 +727,20 @@ async def main():
         print("\nAstuce : le tapis a une adresse FIXE. Les adresses aléatoires sont")
         print("des téléphones, écouteurs ou montres. Pour tester un appareil :")
         print("    python ble_ftms.py --probe")
+        return
+
+    if args.total is not None:
+        # accepte la virgule française
+        texte = args.total.replace(",", ".").strip()
+        try:
+            km = float(texte)
+        except ValueError:
+            print(f"Valeur invalide : {args.total} (attendu un nombre, ex: 16,6)")
+            return
+        CUMUL["total_m"] = int(round(km * 1000))
+        sauver_cumul(force=True)
+        print(f"Cumul fixé à {km:.2f} km ({CUMUL['total_m']} m).")
+        print(f"Fichier : {FICHIER_ETAT}")
         return
 
     if args.serie:
