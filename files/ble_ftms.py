@@ -182,10 +182,29 @@ async def traiter_notification(_handle, data: bytearray):
         etat["pace_min_km"] = round(60.0 / etat["speed_kmh"], 2)
 
 
-async def boucle_tapis(nom_filtre=None, demande_controle=False):
+async def boucle_tapis(nom_filtre=None, demande_controle=False, adresse=None):
     """Scanne, se connecte, et se reconnecte en boucle si la liaison tombe."""
     while True:
         try:
+            if adresse:
+                # adresse imposée : on saute le scan
+                print(f"Connexion directe à {adresse}…", flush=True)
+                async with BleakClient(adresse, timeout=15) as client:
+                    etat["connected"] = True
+                    etat["device"] = adresse
+                    print("Connecté. En attente des données de course.", flush=True)
+                    await client.start_notify(TREADMILL_DATA, traiter_notification)
+                    if demande_controle:
+                        try:
+                            await client.start_notify(CONTROL_POINT, traiter_controle)
+                            await client.write_gatt_char(CONTROL_POINT, bytearray([0x00]), response=True)
+                            print("Demande de contrôle envoyée (lecture seule).", flush=True)
+                        except Exception as exc:
+                            print(f"Contrôle FTMS indisponible : {exc}", flush=True)
+                    while client.is_connected:
+                        await asyncio.sleep(1)
+                continue
+
             print("Scan Bluetooth…", flush=True)
             appareils = await BleakScanner.discover(timeout=8, return_adv=True)
             cible = None
@@ -226,20 +245,67 @@ async def boucle_tapis(nom_filtre=None, demande_controle=False):
         await asyncio.sleep(3)
 
 
+async def sonde_appareils():
+    """Se connecte à chaque appareil à portée et regarde s'il expose FTMS.
+    Indispensable quand aucun appareil n'annonce son nom."""
+    appareils = await BleakScanner.discover(timeout=10, return_adv=True)
+    print(f"{len(appareils)} appareil(s) à tester.\n")
+    trouves = []
+    for device, adv in appareils.values():
+        nom = device.name or "(sans nom)"
+        print(f"→ {device.address}  {nom}  rssi {adv.rssi}", flush=True)
+        try:
+            async with BleakClient(device, timeout=10) as client:
+                services = sorted({s.uuid.lower() for s in client.services})
+                ftms = any(u.startswith("00001826") for u in services)
+                apercu = ", ".join(u[4:8] for u in services) or "aucun service"
+                print(f"   services : {apercu}")
+                print(f"   FTMS     : {'OUI' if ftms else 'non'}", flush=True)
+                if ftms:
+                    trouves.append((device.address, nom))
+        except Exception as exc:
+            print(f"   connexion impossible ({type(exc).__name__})", flush=True)
+        print()
+    if trouves:
+        print("=" * 60)
+        print("TAPIS TROUVÉ :")
+        for adresse, nom in trouves:
+            print(f"  {adresse}  {nom}")
+            print(f"  → python ble_ftms.py --address {adresse} --control")
+    else:
+        print("Aucun appareil n'expose FTMS.")
+        print("Vérifie que le tapis est allumé, que le Bluetooth de la console est actif,")
+        print("et lance la ceinture pendant le scan.")
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", help="filtre sur une partie du nom de l'appareil")
     parser.add_argument("--list", action="store_true", help="liste les appareils à portée")
+    parser.add_argument("--probe", action="store_true",
+                        help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
+    parser.add_argument("--address", help="adresse MAC à cibler directement")
     parser.add_argument("--control", action="store_true",
                         help="demande le contrôle FTMS (certaines machines n'émettent qu'après)")
     args = parser.parse_args()
 
     if args.list:
-        appareils = await BleakScanner.discover(timeout=8, return_adv=True)
+        appareils = await BleakScanner.discover(timeout=10, return_adv=True)
+        print(f"{len(appareils)} appareil(s)\n")
         for device, adv in appareils.values():
-            services = ",".join(adv.service_uuids or []) or "-"
-            marque = "  <-- FTMS" if FTMS_SERVICE in [u.lower() for u in (adv.service_uuids or [])] else ""
-            print(f"{device.address}  {device.name or '(sans nom)':30} {services}{marque}")
+            services = ",".join((adv.service_uuids or [])) or "-"
+            ftms = FTMS_SERVICE in [u.lower() for u in (adv.service_uuids or [])]
+            alea = device.address[1] in "26AE"
+            print(f"{device.address}  {(device.name or '(sans nom)'):24} rssi {adv.rssi:>4}  "
+                  f"{'adresse aléatoire' if alea else 'adresse fixe   '}  {services}"
+                  f"{'   <-- FTMS' if ftms else ''}")
+        print("\nAstuce : le tapis a une adresse FIXE. Les adresses aléatoires sont")
+        print("des téléphones, écouteurs ou montres. Pour tester un appareil :")
+        print("    python ble_ftms.py --probe")
+        return
+
+    if args.probe:
+        await sonde_appareils()
         return
 
     async def gerer(ws):
@@ -251,7 +317,7 @@ async def main():
 
     async with websockets.serve(gerer, "127.0.0.1", WS_PORT):
         print(f"WebSocket prêt sur ws://127.0.0.1:{WS_PORT}", flush=True)
-        await asyncio.gather(diffuser(), boucle_tapis(args.name, args.control))
+        await asyncio.gather(diffuser(), boucle_tapis(args.name, args.control, args.address))
 
 
 if __name__ == "__main__":
