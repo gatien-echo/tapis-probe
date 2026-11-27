@@ -335,6 +335,76 @@ async def scan_diff():
     print("Pour l'interroger : python ble_ftms.py --probe")
 
 
+async def cibler(adresse, tentative_max=4, controle=True):
+    """Se connecte à une adresse précise en la redécouvrant juste avant.
+
+    Indispensable pour les appareils à adresse privée résolvable (55:…, 4x:… qui
+    commence par 0x5/0x4...) : l'adresse change, donc il faut retrouver l'appareil
+    à chaque essai et se connecter avec l'objet, jamais avec la chaîne seule.
+    """
+    cible = adresse.upper()
+    for tentative in range(1, tentative_max + 1):
+        print(f"\n--- tentative {tentative}/{tentative_max} ---", flush=True)
+        print("Recherche de l'appareil…", flush=True)
+        appareils = await BleakScanner.discover(timeout=8, return_adv=True)
+        trouve = None
+        for device, adv in appareils.values():
+            if device.address.upper() == cible:
+                trouve = (device, adv)
+                break
+        if not trouve:
+            print(f"  {cible} absent du scan (adresse peut-être changée).", flush=True)
+            await asyncio.sleep(2)
+            continue
+
+        device, adv = trouve
+        print(f"  trouvé, rssi {adv.rssi} — connexion immédiate…", flush=True)
+        try:
+            async with BleakClient(device, timeout=25) as client:
+                print("  CONNECTÉ", flush=True)
+                services = sorted({s.uuid.lower() for s in client.services})
+                print("  services :", ", ".join(u[4:8] for u in services) or "aucun")
+                ftms = [u for u in services if u.startswith("00001826")]
+                print("  FTMS :", "OUI" if ftms else "non", flush=True)
+
+                # identification
+                for uuid_carac, libelle in DIS_CHAMPS.items():
+                    try:
+                        brut = await client.read_gatt_char(uuid_carac)
+                        val = brut.decode("utf-8", "replace").strip().strip("\x00")
+                        if val:
+                            print(f"  {libelle} : {val}")
+                    except Exception:
+                        pass
+
+                if not ftms:
+                    print("\n  Cet appareil est joignable mais n'expose pas FTMS.", flush=True)
+                    return True
+
+                # lecture
+                etat["connected"] = True
+                etat["device"] = device.name or device.address
+                await client.start_notify(TREADMILL_DATA, traiter_notification)
+                if controle:
+                    try:
+                        await client.start_notify(CONTROL_POINT, traiter_controle)
+                        await client.write_gatt_char(CONTROL_POINT, bytearray([0x00]), response=True)
+                        print("  Demande de contrôle envoyée (lecture seule).", flush=True)
+                    except Exception as exc:
+                        print(f"  Contrôle indisponible : {exc}", flush=True)
+
+                print("\n  Flux actif. Ouvre overlay.html dans OBS.", flush=True)
+                print("  Ctrl+C pour arrêter.\n", flush=True)
+                while client.is_connected:
+                    await asyncio.sleep(1)
+                print("  Déconnecté.", flush=True)
+                return True
+        except Exception as exc:
+            print(f"  échec : {type(exc).__name__} — {exc}", flush=True)
+            await asyncio.sleep(2)
+    return False
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", help="filtre sur une partie du nom de l'appareil")
@@ -344,6 +414,7 @@ async def main():
     parser.add_argument("--probe", action="store_true",
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
+    parser.add_argument("--target", help="adresse MAC à cibler avec redécouverte et tentatives")
     parser.add_argument("--control", action="store_true",
                         help="demande le contrôle FTMS (certaines machines n'émettent qu'après)")
     args = parser.parse_args()
@@ -361,6 +432,22 @@ async def main():
         print("\nAstuce : le tapis a une adresse FIXE. Les adresses aléatoires sont")
         print("des téléphones, écouteurs ou montres. Pour tester un appareil :")
         print("    python ble_ftms.py --probe")
+        return
+
+    if args.target:
+        async def servir():
+            async with websockets.serve(gerer, "127.0.0.1", WS_PORT):
+                print(f"WebSocket prêt sur ws://127.0.0.1:{WS_PORT}", flush=True)
+                await asyncio.gather(diffuser(), cibler(args.target, controle=args.control))
+
+        async def gerer(ws):
+            alloue(ws)
+            try:
+                await ws.wait_closed()
+            finally:
+                libere(ws)
+
+        await servir()
         return
 
     if args.diff:
