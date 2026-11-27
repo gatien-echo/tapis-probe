@@ -40,6 +40,9 @@ DIS_CHAMPS = {
     "00002a26-0000-1000-8000-00805f9b34fb": "revision firmware",
 }
 WS_PORT = 8899
+NB_TRAMES = 0
+DERNIERE_TRAME = 0.0
+VERBOSE = False
 
 # état partagé, remis à zéro à chaque connexion
 etat = {
@@ -183,6 +186,12 @@ async def traiter_controle(_handle, data: bytearray):
 
 
 async def traiter_notification(_handle, data: bytearray):
+    global NB_TRAMES, DERNIERE_TRAME
+    NB_TRAMES += 1
+    DERNIERE_TRAME = asyncio.get_running_loop().time()
+    if VERBOSE:
+        hexa = " ".join(f"{b:02x}" for b in data)
+        print(f"  trame #{NB_TRAMES} ({len(data)} o) : {hexa}", flush=True)
     maj = parse_treadmill(bytes(data))
     if not maj:
         return
@@ -436,10 +445,32 @@ async def cibler(adresse, tentative_max=4, controle=True):
                     print("\n  Cet appareil est joignable mais n'expose pas FTMS.", flush=True)
                     return True
 
-                # lecture
+                # diagnostic de la caractéristique de données
+                carac = None
+                for svc in client.services:
+                    for c in svc.characteristics:
+                        if c.uuid.lower() == TREADMILL_DATA:
+                            carac = c
+                            break
+                if carac is None:
+                    print("  ⚠ la caractéristique Treadmill Data (2ACD) est introuvable", flush=True)
+                else:
+                    print(f"  caractéristique 2ACD : {','.join(carac.properties)}", flush=True)
+                    if "read" in carac.properties:
+                        try:
+                            brut = await client.read_gatt_char(TREADMILL_DATA)
+                            hexa = " ".join(f"{b:02x}" for b in brut)
+                            print(f"  lecture directe : {len(brut)} o — {hexa}", flush=True)
+                            maj = parse_treadmill(bytes(brut))
+                            print(f"  décodé : {maj}", flush=True)
+                            etat.update(maj)
+                        except Exception as exc:
+                            print(f"  lecture directe impossible : {type(exc).__name__}", flush=True)
+
                 etat["connected"] = True
                 etat["device"] = device.name or device.address
                 await client.start_notify(TREADMILL_DATA, traiter_notification)
+                print("  notifications activées sur 2ACD", flush=True)
                 if controle:
                     try:
                         await client.start_notify(CONTROL_POINT, traiter_controle)
@@ -448,10 +479,17 @@ async def cibler(adresse, tentative_max=4, controle=True):
                     except Exception as exc:
                         print(f"  Contrôle indisponible : {exc}", flush=True)
 
-                print("\n  Flux actif. Ouvre overlay.html dans OBS.", flush=True)
-                print("  Ctrl+C pour arrêter.\n", flush=True)
+                print("\n  Flux actif. Ouvre un overlay dans OBS.", flush=True)
+                print("  Fais tourner la ceinture. Ctrl+C pour arrêter.\n", flush=True)
+                tours = 0
                 while client.is_connected:
                     await asyncio.sleep(1)
+                    tours += 1
+                    if tours % 5 == 0:
+                        if NB_TRAMES == 0:
+                            print(f"  … connecté depuis {tours} s, aucune trame reçue", flush=True)
+                        else:
+                            print(f"  … {NB_TRAMES} trame(s) reçue(s), en cours", flush=True)
                 print("  Déconnecté.", flush=True)
                 return True
         except Exception as exc:
@@ -470,11 +508,17 @@ async def main():
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
     parser.add_argument("--target", help="adresse MAC à cibler avec redécouverte et tentatives")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="affiche chaque trame reçue en hexadécimal")
     parser.add_argument("--sniff", metavar="ADRESSE",
                         help="affiche toutes les trames envoyées par l'appareil")
     parser.add_argument("--control", action="store_true",
                         help="demande le contrôle FTMS (certaines machines n'émettent qu'après)")
     args = parser.parse_args()
+
+    # en mode ciblé, on veut toujours voir les trames : c'est le mode diagnostic
+    global VERBOSE
+    VERBOSE = bool(args.verbose or args.target)
 
     if args.list:
         appareils = await BleakScanner.discover(timeout=10, return_adv=True)
