@@ -335,6 +335,61 @@ async def scan_diff():
     print("Pour l'interroger : python ble_ftms.py --probe")
 
 
+async def espionner(adresse):
+    """Affiche TOUT ce que l'appareil émet : s'abonne à chaque caractéristique
+    qui le permet et imprime les octets bruts. Sert à comprendre pourquoi les
+    données ne remontent pas."""
+    cible = adresse.upper()
+    appareils = await BleakScanner.discover(timeout=8, return_adv=True)
+    device = None
+    for d, _ in appareils.values():
+        if d.address.upper() == cible:
+            device = d
+            break
+    if device is None:
+        print(f"{cible} absent du scan. Relance --list pour l'adresse à jour.")
+        return
+
+    print(f"Connexion à {cible}…", flush=True)
+    compteur = {"n": 0}
+
+    def journal(uuid, libelle):
+        def _cb(_handle, data: bytearray):
+            compteur["n"] += 1
+            hexa = " ".join(f"{b:02x}" for b in data)
+            print(f"  [{libelle}] {len(data):2d} octets : {hexa}", flush=True)
+        return _cb
+
+    async with BleakClient(device, timeout=25) as client:
+        print("Connecté. Inventaire des caractéristiques notifiantes :\n", flush=True)
+        abonnes = 0
+        for service in client.services:
+            for carac in service.characteristics:
+                props = carac.properties
+                if "notify" in props or "indicate" in props:
+                    libelle = f"{carac.uuid[4:8]}"
+                    try:
+                        await client.start_notify(carac.uuid, journal(carac.uuid, libelle))
+                        print(f"  abonné à {carac.uuid}  ({','.join(props)})", flush=True)
+                        abonnes += 1
+                    except Exception as exc:
+                        print(f"  impossible sur {carac.uuid} : {type(exc).__name__}", flush=True)
+
+        print(f"\n{abonnes} caractéristique(s) suivie(s).", flush=True)
+        if abonnes == 0:
+            print("L'appareil n'expose aucune notification : il ne peut pas envoyer de données.", flush=True)
+            return
+        print("Fais tourner la ceinture. Les trames arrivent ci-dessous (Ctrl+C pour arrêter).\n", flush=True)
+        try:
+            while client.is_connected:
+                await asyncio.sleep(1)
+                if compteur["n"] == 0:
+                    pass
+        except KeyboardInterrupt:
+            pass
+    print(f"\nTerminé. {compteur['n']} trame(s) reçue(s).", flush=True)
+
+
 async def cibler(adresse, tentative_max=4, controle=True):
     """Se connecte à une adresse précise en la redécouvrant juste avant.
 
@@ -415,6 +470,8 @@ async def main():
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
     parser.add_argument("--target", help="adresse MAC à cibler avec redécouverte et tentatives")
+    parser.add_argument("--sniff", metavar="ADRESSE",
+                        help="affiche toutes les trames envoyées par l'appareil")
     parser.add_argument("--control", action="store_true",
                         help="demande le contrôle FTMS (certaines machines n'émettent qu'après)")
     args = parser.parse_args()
@@ -432,6 +489,10 @@ async def main():
         print("\nAstuce : le tapis a une adresse FIXE. Les adresses aléatoires sont")
         print("des téléphones, écouteurs ou montres. Pour tester un appareil :")
         print("    python ble_ftms.py --probe")
+        return
+
+    if args.sniff:
+        await espionner(args.sniff)
         return
 
     if args.target:

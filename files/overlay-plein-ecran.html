@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Overlay tapis — plein écran</title>
+<style>
+  :root{
+    --bg:#090909; --panel:#111; --ink:#f8f8f8; --muted:#bdbdbd;
+    --pink:#ff0a68; --line:#2b2b2b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1920px;height:1080px;overflow:hidden;background:var(--bg);
+    font-family:Arial,Helvetica,sans-serif;color:var(--ink)}
+  /* dégradé radial discret, comme un halo derrière les chiffres */
+  .fond{position:absolute;inset:0;
+    background:radial-gradient(1100px 620px at 50% 46%, #1a0b12 0%, #090909 62%)}
+  .cadre{position:absolute;inset:44px;border:1px solid var(--line)}
+  .contenu{position:absolute;inset:44px;display:flex;flex-direction:column;
+    justify-content:space-between;padding:56px 64px}
+
+  .haut{display:flex;justify-content:space-between;align-items:flex-start}
+  .marque{display:flex;align-items:center;gap:14px}
+  .pastille{width:14px;height:14px;background:var(--pink);border-radius:50%;
+    box-shadow:0 0 22px var(--pink)}
+  .direct{font-size:26px;font-weight:bold;letter-spacing:.28em;text-transform:uppercase}
+  .sous-marque{font-size:20px;color:var(--muted);letter-spacing:.22em;
+    text-transform:uppercase;margin-top:6px}
+  .horloge{font-size:26px;color:var(--muted);letter-spacing:.16em;font-variant-numeric:tabular-nums}
+  .etat{font-size:18px;letter-spacing:.2em;text-transform:uppercase;color:var(--pink);
+    text-align:right;margin-top:8px}
+
+  .centre{text-align:center;margin-top:-40px}
+  .etiquette{font-size:24px;letter-spacing:.42em;text-transform:uppercase;color:var(--muted)}
+  .distance{display:flex;align-items:baseline;justify-content:center;gap:18px;margin-top:8px}
+  .distance .nombre{font-size:290px;font-weight:bold;line-height:.86;
+    font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .distance .unite{font-size:74px;font-weight:bold;color:var(--pink);letter-spacing:.06em}
+  .filet{height:6px;width:420px;background:var(--pink);margin:26px auto 0}
+  .allure{font-size:34px;color:var(--muted);margin-top:26px;letter-spacing:.1em}
+  .allure b{color:var(--ink);font-variant-numeric:tabular-nums}
+
+  .bas{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);
+    padding-top:34px}
+  .case{text-align:center;border-right:1px solid var(--line)}
+  .case:last-child{border-right:none}
+  .case .titre{font-size:19px;letter-spacing:.3em;text-transform:uppercase;color:var(--muted)}
+  .case .val{font-size:82px;font-weight:bold;line-height:1;margin-top:12px;
+    font-variant-numeric:tabular-nums}
+  .case .val small{font-size:28px;color:var(--muted);margin-left:8px;font-weight:normal}
+  .pause .distance .nombre,.pause .case .val{opacity:.42}
+</style>
+</head>
+<body>
+<div class="fond"></div>
+<div class="cadre"></div>
+<div class="contenu" id="page">
+  <div class="haut">
+    <div>
+      <div class="marque"><span class="pastille"></span><span class="direct">En direct</span></div>
+      <div class="sous-marque">Tapis de course</div>
+    </div>
+    <div style="text-align:right">
+      <div class="horloge" id="horloge">--:--:--</div>
+      <div class="etat" id="etat">hors ligne</div>
+    </div>
+  </div>
+
+  <div class="centre">
+    <div class="etiquette">Distance</div>
+    <div class="distance">
+      <span class="nombre" id="distance">0,00</span><span class="unite">km</span>
+    </div>
+    <div class="filet"></div>
+    <div class="allure">Allure <b id="allure">—</b> /km</div>
+  </div>
+
+  <div class="bas">
+    <div class="case">
+      <div class="titre">Vitesse</div>
+      <div class="val" id="vitesse">0,0<small>km/h</small></div>
+    </div>
+    <div class="case">
+      <div class="titre">Temps</div>
+      <div class="val" id="temps">00:00</div>
+    </div>
+    <div class="case">
+      <div class="titre">Inclinaison</div>
+      <div class="val" id="pente">0,0<small>%</small></div>
+    </div>
+    <div class="case">
+      <div class="titre">Calories</div>
+      <div class="val" id="calories">0<small>kcal</small></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const WS = "ws://127.0.0.1:8899";
+const $ = (id) => document.getElementById(id);
+const fr = (n, d = 1) => Number(n || 0).toFixed(d).replace(".", ",");
+let dernier = 0;
+
+function afficher(d) {
+  $("distance").textContent = fr((d.distance_m || 0) / 1000, 2);
+  $("vitesse").innerHTML = fr(d.speed_kmh, 1) + '<small>km/h</small>';
+  $("pente").innerHTML = fr(d.incline_pct, 1) + '<small>%</small>';
+  $("calories").innerHTML = String(d.calories || 0) + '<small>kcal</small>';
+
+  const t = Math.floor(d.elapsed_s || 0);
+  $("temps").textContent = String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+
+  if (d.speed_kmh > 0.3) {
+    const spk = 3600 / d.speed_kmh;
+    $("allure").textContent = Math.floor(spk / 60) + ":" + String(Math.round(spk % 60)).padStart(2, "0");
+  } else {
+    $("allure").textContent = "—";
+  }
+  $("page").classList.toggle("pause", !(d.speed_kmh > 0.3));
+}
+
+function connecter() {
+  const ws = new WebSocket(WS);
+  ws.onopen = () => { $("etat").textContent = "en direct"; };
+  ws.onmessage = (e) => { dernier = Date.now(); try { afficher(JSON.parse(e.data)); } catch (x) {} };
+  ws.onclose = () => { $("etat").textContent = "hors ligne"; setTimeout(connecter, 2000); };
+  ws.onerror = () => { try { ws.close(); } catch (x) {} };
+}
+
+// horloge locale, pour dater le direct à l'écran
+setInterval(() => {
+  const d = new Date();
+  $("horloge").textContent = [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map((v) => String(v).padStart(2, "0")).join(":");
+  if (dernier && Date.now() - dernier > 3000) $("etat").textContent = "hors ligne";
+}, 1000);
+
+connecter();
+</script>
+</body>
+</html>

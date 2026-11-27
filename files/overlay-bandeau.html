@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Overlay tapis — bandeau</title>
+<style>
+  :root{
+    --bg:#090909; --ink:#f8f8f8; --muted:#bdbdbd; --pink:#ff0a68; --line:#2b2b2b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1920px;height:190px;overflow:hidden;background:transparent;
+    font-family:Arial,Helvetica,sans-serif;color:var(--ink)}
+  .bandeau{
+    display:flex;align-items:stretch;height:190px;background:var(--bg);
+    border-top:3px solid var(--pink);
+  }
+  /* bloc de gauche : le direct */
+  .live{display:flex;flex-direction:column;justify-content:center;align-items:center;
+    width:190px;background:var(--pink);color:#fff;flex:none}
+  .live .point{width:16px;height:16px;border-radius:50%;background:#fff;margin-bottom:10px;
+    animation:battre 1.6s ease-in-out infinite}
+  @keyframes battre{0%,100%{opacity:1}50%{opacity:.25}}
+  .live .mot{font-size:22px;font-weight:bold;letter-spacing:.26em;text-transform:uppercase}
+
+  .mesures{display:flex;align-items:center;flex:1;padding:0 34px;gap:34px}
+  .bloc{display:flex;flex-direction:column;justify-content:center}
+  .bloc .titre{font-size:14px;letter-spacing:.26em;text-transform:uppercase;color:var(--muted);
+    margin-bottom:6px}
+  .bloc .val{font-size:58px;font-weight:bold;line-height:.92;font-variant-numeric:tabular-nums}
+  .bloc .val small{font-size:22px;color:var(--muted);margin-left:6px;font-weight:normal}
+  .principal .val{font-size:74px}
+  .principal .val small{color:var(--pink)}
+  .sep{width:1px;align-self:stretch;background:var(--line);margin:22px 0}
+
+  .droite{display:flex;flex-direction:column;justify-content:center;align-items:flex-end;
+    padding:0 34px;gap:8px;flex:none}
+  .horloge{font-size:24px;color:var(--muted);letter-spacing:.14em;font-variant-numeric:tabular-nums}
+  .etat{font-size:14px;letter-spacing:.2em;text-transform:uppercase;color:var(--pink)}
+  .pause .principal .val,.pause .bloc .val{opacity:.4}
+</style>
+</head>
+<body>
+<div class="bandeau" id="bandeau">
+  <div class="live"><span class="point"></span><span class="mot">Live</span></div>
+
+  <div class="mesures">
+    <div class="bloc principal">
+      <span class="titre">Distance</span>
+      <span class="val"><span id="distance">0,00</span><small>km</small></span>
+    </div>
+    <div class="sep"></div>
+    <div class="bloc">
+      <span class="titre">Vitesse</span>
+      <span class="val"><span id="vitesse">0,0</span><small>km/h</small></span>
+    </div>
+    <div class="sep"></div>
+    <div class="bloc">
+      <span class="titre">Allure</span>
+      <span class="val"><span id="allure">—</span><small>/km</small></span>
+    </div>
+    <div class="sep"></div>
+    <div class="bloc">
+      <span class="titre">Temps</span>
+      <span class="val"><span id="temps">00:00</span></span>
+    </div>
+    <div class="sep"></div>
+    <div class="bloc">
+      <span class="titre">Pente</span>
+      <span class="val"><span id="pente">0,0</span><small>%</small></span>
+    </div>
+  </div>
+
+  <div class="droite">
+    <span class="horloge" id="horloge">--:--:--</span>
+    <span class="etat" id="etat">hors ligne</span>
+  </div>
+</div>
+
+<script>
+const WS = "ws://127.0.0.1:8899";
+const $ = (id) => document.getElementById(id);
+const fr = (n, d = 1) => Number(n || 0).toFixed(d).replace(".", ",");
+let dernier = 0;
+
+function afficher(d) {
+  $("distance").textContent = fr((d.distance_m || 0) / 1000, 2);
+  $("vitesse").textContent = fr(d.speed_kmh, 1);
+  $("pente").textContent = fr(d.incline_pct, 1);
+  const t = Math.floor(d.elapsed_s || 0);
+  $("temps").textContent = String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+  $("allure").textContent = d.speed_kmh > 0.3
+    ? (() => { const s = 3600 / d.speed_kmh; return Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0"); })()
+    : "—";
+  $("bandeau").classList.toggle("pause", !(d.speed_kmh > 0.3));
+}
+
+function connecter() {
+  const ws = new WebSocket(WS);
+  ws.onopen = () => { $("etat").textContent = "en direct"; };
+  ws.onmessage = (e) => { dernier = Date.now(); try { afficher(JSON.parse(e.data)); } catch (x) {} };
+  ws.onclose = () => { $("etat").textContent = "hors ligne"; setTimeout(connecter, 2000); };
+  ws.onerror = () => { try { ws.close(); } catch (x) {} };
+}
+
+setInterval(() => {
+  const d = new Date();
+  $("horloge").textContent = [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map((v) => String(v).padStart(2, "0")).join(":");
+  if (dernier && Date.now() - dernier > 3000) $("etat").textContent = "hors ligne";
+}, 1000);
+
+connecter();
+</script>
+</body>
+</html>

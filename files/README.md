@@ -25,7 +25,12 @@ WebSocket local pour OBS.
    - Puis il se connecte, demande le contrôle FTMS et publie les données.
 3. Le flux est disponible sur `ws://127.0.0.1:8899`.
 
-Dans OBS : source **Navigateur** → fichier local `overlay.html` → 1920 × 1080.
+Dans OBS : source **Navigateur** → fichier local.
+
+- `overlay-plein-ecran.html` → 1920 × 1080, pour la télé
+- `overlay-bandeau.html` → 1920 × 190, bandeau à poser au-dessus des caméras
+
+Les deux lisent `ws://127.0.0.1:8899`. Style : fond #090909, accent rose #ff0a68.
 
 ## Ce que le script envoie
 
@@ -48,6 +53,8 @@ Les champs absents de la trame FTMS ne sont pas émis.
 ```
 venv\Scripts\python ble_ftms.py --list       # appareils à portée (rssi, adresse fixe ou non)
 venv\Scripts\python ble_ftms.py --probe      # se connecte à chacun pour trouver le tapis
+venv\Scripts\python ble_ftms.py --diff       # deux scans : isole les adresses stables
+venv\Scripts\python ble_ftms.py --sniff 55:47:89:FB:85:29   # affiche toutes les trames reçues
 venv\Scripts\python ble_ftms.py --address AA:BB:CC:DD:EE:FF --control   # cible directe
 venv\Scripts\python ble_ftms.py             # connexion et lecture
 venv\Scripts\python ble_ftms.py --control   # demande le contrôle FTMS d'abord
