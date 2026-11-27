@@ -7,6 +7,10 @@ WebSocket local pour OBS.
 
 1. **Python** : installe-le depuis https://www.python.org/downloads/ en cochant
    **Add python.exe to PATH**.
+
+   > **N'utilise pas la version du Microsoft Store.** Elle est verrouillee et
+   > refuse de creer un environnement virtuel (erreur 0x80070005). Si elle est
+   > deja installee, desinstalle-la avant d'installer celle de python.org.
 2. Décompresse ce dossier où tu veux, par exemple `C:\tapis`.
 3. Double-clique **installation.bat**. Il crée un environnement et installe
    `bleak` et `websockets`. À faire une seule fois.
