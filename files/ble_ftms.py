@@ -299,10 +299,48 @@ async def sonde_appareils():
         print("et lance la ceinture pendant le scan.")
 
 
+async def scan_diff():
+    """Deux scans espacés, et on garde les adresses présentes dans les deux.
+
+    Les téléphones et écouteurs utilisent des adresses aléatoires qui changent :
+    ils disparaissent d'un scan à l'autre. Un tapis, lui, garde la même adresse.
+    C'est le moyen d'identifier la machine sans connaître son nom.
+    """
+    print("Premier scan (10 s)…", flush=True)
+    a = await BleakScanner.discover(timeout=10, return_adv=True)
+    print(f"  {len(a)} appareil(s)", flush=True)
+    print("Attente de 20 secondes, éteins ou éloigne ton téléphone si possible…", flush=True)
+    await asyncio.sleep(20)
+    print("Deuxième scan (10 s)…", flush=True)
+    b = await BleakScanner.discover(timeout=10, return_adv=True)
+    print(f"  {len(b)} appareil(s)\n", flush=True)
+
+    communs = sorted(set(a.keys()) & set(b.keys()))
+    print("=" * 66)
+    print("APPAREILS PRÉSENTS AUX DEUX SCANS (adresse stable)")
+    print("=" * 66)
+    if not communs:
+        print("Aucun. Tous les appareils ont changé d'adresse : ce sont des")
+        print("téléphones ou des écouteurs. Le tapis n'émet rien de visible.")
+        return
+    for adresse in communs:
+        device, adv = b[adresse]
+        nom = device.name or (a[adresse][0].name) or "(sans nom)"
+        services = ",".join(adv.service_uuids or []) or "-"
+        ftms = FTMS_SERVICE in [u.lower() for u in (adv.service_uuids or [])]
+        print(f"{adresse}  {nom:24} rssi {adv.rssi:>4}  {services}"
+              f"{'   <-- FTMS' if ftms else ''}")
+    print()
+    print("Le plus proche de toi est celui avec le rssi le plus élevé (le moins négatif).")
+    print("Pour l'interroger : python ble_ftms.py --probe")
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", help="filtre sur une partie du nom de l'appareil")
     parser.add_argument("--list", action="store_true", help="liste les appareils à portée")
+    parser.add_argument("--diff", action="store_true",
+                        help="deux scans espacés : isole les appareils à adresse stable")
     parser.add_argument("--probe", action="store_true",
                         help="se connecte à chaque appareil pour trouver celui qui expose FTMS")
     parser.add_argument("--address", help="adresse MAC à cibler directement")
@@ -323,6 +361,10 @@ async def main():
         print("\nAstuce : le tapis a une adresse FIXE. Les adresses aléatoires sont")
         print("des téléphones, écouteurs ou montres. Pour tester un appareil :")
         print("    python ble_ftms.py --probe")
+        return
+
+    if args.diff:
+        await scan_diff()
         return
 
     if args.probe:
