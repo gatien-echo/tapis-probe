@@ -46,7 +46,9 @@ Les champs absents de la trame FTMS ne sont pas émis.
 ## Ligne de commande
 
 ```
-venv\Scripts\python ble_ftms.py --list       # appareils à portée
+venv\Scripts\python ble_ftms.py --list       # appareils à portée (rssi, adresse fixe ou non)
+venv\Scripts\python ble_ftms.py --probe      # se connecte à chacun pour trouver le tapis
+venv\Scripts\python ble_ftms.py --address AA:BB:CC:DD:EE:FF --control   # cible directe
 venv\Scripts\python ble_ftms.py             # connexion et lecture
 venv\Scripts\python ble_ftms.py --control   # demande le contrôle FTMS d'abord
 venv\Scripts\python ble_ftms.py --name Matrix   # filtre sur le nom
