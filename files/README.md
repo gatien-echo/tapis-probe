@@ -30,7 +30,8 @@ Dans OBS : source **Navigateur** → fichier local.
 - `overlay-plein-ecran.html` → 1920 × 1080, pour la télé
 - `overlay-bandeau.html` → 1920 × 250, bandeau à poser au-dessus des caméras
 
-Les deux affichent le **cumul** en grand et la **séance** à côté, et font tourner
+Le plein écran affiche le **cumul** en grand ; le bandeau affiche cumul, vitesse,
+allure et temps. Les deux font tourner
 les logos sponsors du dossier `logos/` (un à la fois, fondu de 0,7 s, changement
 toutes les 8 s, en continu). Sur le plein écran, Téléthon et Barbython restent
 fixes à gauche du bandeau de logos ; les autres tournent.
