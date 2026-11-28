@@ -11,23 +11,31 @@
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{width:1920px;height:1080px;overflow:hidden;background:var(--bg);
     font-family:Arial,Helvetica,sans-serif;color:var(--ink)}
-  /* dégradé radial discret, comme un halo derrière les chiffres */
   .fond{position:absolute;inset:0;
     background:radial-gradient(1100px 620px at 50% 46%, #1a0b12 0%, #090909 62%)}
   .cadre{position:absolute;inset:44px;border:1px solid var(--line)}
   .contenu{position:absolute;inset:44px;display:flex;flex-direction:column;
     justify-content:space-between;padding:56px 64px}
 
-  .haut{display:flex;justify-content:space-between;align-items:flex-start}
+  .haut{display:grid;grid-template-columns:1fr auto 1fr;align-items:start;gap:30px}
   .marque{display:flex;align-items:center;gap:14px}
   .pastille{width:14px;height:14px;background:var(--pink);border-radius:50%;
     box-shadow:0 0 22px var(--pink)}
   .direct{font-size:26px;font-weight:bold;letter-spacing:.28em;text-transform:uppercase}
   .sous-marque{font-size:20px;color:var(--muted);letter-spacing:.22em;
     text-transform:uppercase;margin-top:6px}
-  .horloge{font-size:26px;color:var(--muted);letter-spacing:.16em;font-variant-numeric:tabular-nums}
-  .etat{font-size:18px;letter-spacing:.2em;text-transform:uppercase;color:var(--pink);
-    text-align:right;margin-top:8px}
+  .horloge{font-size:26px;color:var(--muted);letter-spacing:.16em;
+    font-variant-numeric:tabular-nums;text-align:right}
+
+  /* bandeau de logos : deux fixes à gauche, le reste en rotation */
+  .logos{display:flex;align-items:center;gap:26px;height:96px}
+  .logos .fixe{height:70px;width:auto;object-fit:contain;flex:none}
+  .logos .filet-v{width:1px;height:64px;background:var(--line);flex:none}
+  .logos .rotation{position:relative;height:70px;width:190px;flex:none}
+  .logos .rotation img{position:absolute;inset:0;margin:auto;max-height:70px;
+    max-width:190px;width:auto;height:auto;object-fit:contain;opacity:0;
+    transition:opacity .7s ease}
+  .logos .rotation img.actif{opacity:1}
 
   .centre{text-align:center;margin-top:-40px}
   .etiquette{font-size:24px;letter-spacing:.42em;text-transform:uppercase;color:var(--muted)}
@@ -54,14 +62,22 @@
 <div class="fond"></div>
 <div class="cadre"></div>
 <div class="contenu" id="page">
+
   <div class="haut">
     <div>
       <div class="marque"><span class="pastille"></span><span class="direct">En direct</span></div>
       <div class="sous-marque">Tapis de course</div>
     </div>
+
+    <div class="logos">
+      <img class="fixe" src="logos/Telethon.png" alt="Téléthon">
+      <img class="fixe" src="logos/Barbython.png" alt="Barbython">
+      <div class="filet-v"></div>
+      <div class="rotation" id="rotation"></div>
+    </div>
+
     <div style="text-align:right">
       <div class="horloge" id="horloge">--:--:--</div>
-      <div class="etat" id="etat">hors ligne</div>
     </div>
   </div>
 
@@ -71,7 +87,7 @@
       <span class="nombre" id="distance">0,00</span><span class="unite">km</span>
     </div>
     <div class="filet"></div>
-    <div class="allure">Allure <b id="allure">—</b> /km &nbsp;·&nbsp; séance <b id="session">0,00</b> km</div>
+    <div class="allure">Allure <b id="allure">—</b> /km</div>
   </div>
 
   <div class="bas">
@@ -92,39 +108,52 @@ const $ = (id) => document.getElementById(id);
 const fr = (n, d = 1) => Number(n || 0).toFixed(d).replace(".", ",");
 let dernier = 0;
 
+// rotation des sponsors : un logo à la fois, fondu, en continu
+const ROTATION_MS = 8000;
+const ROTATION = ["DaceEvent.png", "PoissonDavril.png", "CreditMutuel.png",
+                  "Matrix.png", "Axa.png", "Koa.png", "MountToCost.png"];
+const zone = $("rotation");
+ROTATION.forEach((nom, i) => {
+  const img = document.createElement("img");
+  img.src = "logos/" + nom;
+  img.alt = nom.replace(".png", "");
+  if (i === 0) img.classList.add("actif");
+  zone.appendChild(img);
+});
+let courant = 0;
+setInterval(() => {
+  const images = zone.querySelectorAll("img");
+  if (images.length < 2) return;
+  images[courant].classList.remove("actif");
+  courant = (courant + 1) % images.length;
+  images[courant].classList.add("actif");
+}, ROTATION_MS);
+
 function afficher(d) {
   const cumul = d.distance_total_m != null ? d.distance_total_m : d.distance_m;
   $("distance").textContent = fr((cumul || 0) / 1000, 2);
-  const sess = $("session");
-  if (sess) sess.textContent = fr((d.distance_m || 0) / 1000, 2);
   $("vitesse").innerHTML = fr(d.speed_kmh, 1) + '<small>km/h</small>';
 
   const t = Math.floor(d.elapsed_s || 0);
   $("temps").textContent = String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
 
-  if (d.speed_kmh > 0.3) {
-    const spk = 3600 / d.speed_kmh;
-    $("allure").textContent = Math.floor(spk / 60) + ":" + String(Math.round(spk % 60)).padStart(2, "0");
-  } else {
-    $("allure").textContent = "—";
-  }
+  $("allure").textContent = d.speed_kmh > 0.3
+    ? (() => { const s = 3600 / d.speed_kmh; return Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0"); })()
+    : "—";
   $("page").classList.toggle("pause", !(d.speed_kmh > 0.3));
 }
 
 function connecter() {
   const ws = new WebSocket(WS);
-  ws.onopen = () => { $("etat").textContent = "en direct"; };
   ws.onmessage = (e) => { dernier = Date.now(); try { afficher(JSON.parse(e.data)); } catch (x) {} };
-  ws.onclose = () => { $("etat").textContent = "hors ligne"; setTimeout(connecter, 2000); };
+  ws.onclose = () => { setTimeout(connecter, 2000); };
   ws.onerror = () => { try { ws.close(); } catch (x) {} };
 }
 
-// horloge locale, pour dater le direct à l'écran
 setInterval(() => {
   const d = new Date();
   $("horloge").textContent = [d.getHours(), d.getMinutes(), d.getSeconds()]
     .map((v) => String(v).padStart(2, "0")).join(":");
-  if (dernier && Date.now() - dernier > 3000) $("etat").textContent = "hors ligne";
 }, 1000);
 
 connecter();

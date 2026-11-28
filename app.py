@@ -428,6 +428,9 @@ PAGE_FICHIERS = """<!DOCTYPE html>
 <a href="/fichiers/installation.bat">installation.bat<span>a double-cliquer une fois : cree l'environnement et installe bleak</span></a>
 <a href="/fichiers/demarrer.bat">demarrer.bat<span>liste les appareils puis lance la lecture</span></a>
 <a href="/fichiers/README.md">README.md<span>la documentation</span></a>
+<p style="margin-top:14px;font-size:13px;color:#8fa6b8">Le zip contient aussi le dossier
+<code>logos/</code> avec les sponsors : garde-le a cote des fichiers HTML, les overlays
+y font reference.</p>
 
 <h2 style="font-size:16px;margin-top:26px">Marche a suivre</h2>
 <ol>
@@ -473,13 +476,14 @@ class Handler(BaseHTTPRequestHandler):
         elif chemin.startswith("/fichiers/") and chemin.endswith(".zip"):
             memoire = io.BytesIO()
             with zipfile.ZipFile(memoire, "w", zipfile.ZIP_DEFLATED) as z:
-                for nom in sorted(os.listdir(DOSSIER_FICHIERS)):
-                    chemin_fichier = os.path.join(DOSSIER_FICHIERS, nom)
-                    if not os.path.isfile(chemin_fichier):
-                        continue
-                    if nom.endswith(".pyc"):
-                        continue
-                    z.write(chemin_fichier, nom)
+                for racine, dossiers, fichiers in os.walk(DOSSIER_FICHIERS):
+                    dossiers[:] = [d for d in dossiers if d != "__pycache__"]
+                    for nom in sorted(fichiers):
+                        if nom.endswith(".pyc"):
+                            continue
+                        chemin_fichier = os.path.join(racine, nom)
+                        relatif = os.path.relpath(chemin_fichier, DOSSIER_FICHIERS)
+                        z.write(chemin_fichier, relatif)
             donnees = memoire.getvalue()
             self.send_response(200)
             self.send_header("Content-Type", "application/zip")
