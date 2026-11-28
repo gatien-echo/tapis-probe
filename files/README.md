@@ -95,8 +95,18 @@ venv\Scripts\python ble_ftms.py --auto --serie CTM757E2005K00010
 ```
 
 La **distance cumulée** est conservée dans `etat-tapis.json`, à côté du script.
-À chaque trame, seul l'écart positif est ajouté : une remise à zéro de la console
-n'ajoute rien et ne fait pas perdre le total. Le fichier survit au redémarrage du
+Trois cas, et un seul règle à retenir : on n'additionne jamais deux fois la même
+distance.
+
+| Situation | Ce qui est ajouté |
+| --- | --- |
+| Première connexion, la console affiche déjà 1,1 km | ces 1,1 km |
+| Coupure Bluetooth, la console continue de compter | seulement l'écart depuis la dernière trame |
+| Redémarrage de la console (toutes les 2 h) | toute la distance affichée, qui est neuve |
+
+Exemple : 114 km au fichier, la console redémarre et affiche 1,1 km à la
+reconnexion → le cumul passe à 115,10 km. Un saut négatif de moins de 20 m est
+considéré comme du bruit et ignoré. Le fichier survit au redémarrage du
 PC. L'overlay affiche le cumul en grand et la distance de la séance en dessous.
 
 Pour repartir d'un cumul connu (reprise en cours de saison, remise à zéro) :

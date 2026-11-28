@@ -1,4 +1,4 @@
-"""Vérifie le cumul de distance : continuité, remise à zéro de la console, persistance."""
+"""Cumul de distance : continuité, redémarrage de la console, reprise en cours de séance."""
 
 import importlib.util
 import os
@@ -19,39 +19,43 @@ spec = importlib.util.spec_from_file_location(
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
-# fichier d'état isolé
-tmp = tempfile.mkdtemp()
-m.FICHIER_ETAT = os.path.join(tmp, "etat-tapis.json")
-m.CUMUL = {"serie": None, "total_m": 0, "derniere_m": None, "session": 0}
+m.FICHIER_ETAT = os.path.join(tempfile.mkdtemp(), "etat-tapis.json")
 
-# 1) séance normale : 0 → 92 m
+# 1) séance normale, sans coupure : 0 → 92 m
+m.CUMUL = {"serie": None, "total_m": 0, "derniere_m": None, "session": 0, "adresse": None}
 for d in (0, 10, 50, 92):
     total = m.maj_cumul(d)
 assert total == 92, total
-print(f"1. séance de 92 m            → total {total} m")
+print(f"1. séance complète de 92 m          → {total} m")
 
-# 2) la console redémarre et repart de zéro : rien ne doit être ajouté
-total = m.maj_cumul(0)
-assert total == 92, total
-print(f"2. remise à zéro de la console → total {total} m (inchangé)")
+# 2) coupure Bluetooth en cours de séance : la distance continue, pas de doublon
+total = m.maj_cumul(150)
+assert total == 150, total
+print(f"2. reprise à 150 m (même séance)    → {total} m")
 
-# 3) deuxième séance : 0 → 50 m doit s'ajouter
-for d in (5, 25, 50):
-    total = m.maj_cumul(d)
-assert total == 142, total
-print(f"3. séance de 50 m            → total {total} m")
+# 3) la console redémarre et affiche déjà 1,1 km au moment de la connexion
+m.CUMUL["total_m"] = 114000          # 114 km déjà au compteur
+m.CUMUL["derniere_m"] = 98200        # dernière valeur vue avant le redémarrage
+total = m.maj_cumul(1100)            # la console affiche 1,1 km après son reboot
+assert total == 115100, total
+print(f"3. 114 km + 1,1 km déjà courus      → {total / 1000:.2f} km")
 
-# 4) coupure du PC : on recharge l'état depuis le disque
+# 4) puis la séance continue normalement
+total = m.maj_cumul(1500)
+assert total == 115500, total
+print(f"4. puis 1,5 km sur la console       → {total / 1000:.2f} km")
+
+# 5) redémarrage du PC : on relit le fichier, rien ne bouge
 m.sauver_cumul(force=True)
 recharge = m.charger_cumul()
-assert recharge["total_m"] == 142, recharge
-assert recharge["derniere_m"] == 50, recharge
-print(f"4. après redémarrage du PC   → total {recharge['total_m']} m")
+assert recharge["total_m"] == 115500, recharge
+assert recharge["derniere_m"] == 1500, recharge
+print(f"5. après redémarrage du PC          → {recharge['total_m'] / 1000:.2f} km")
 
-# 5) reprise en cours de séance : la distance continue de grimper
+# 6) un saut négatif minuscule (bruit) ne doit pas créer de faux segment
 m.CUMUL = recharge
-total = m.maj_cumul(80)
-assert total == 172, total
-print(f"5. reprise à 80 m            → total {total} m")
+total = m.maj_cumul(1495)
+assert total == 115500, total
+print(f"6. micro-variation de -5 m ignorée  → {total / 1000:.2f} km")
 
-print("\nCumul correct dans les cinq cas : continuité, remise à zéro, redémarrage.")
+print("\nCumul correct : reprise en cours de séance comptée, sans double comptage.")

@@ -111,12 +111,21 @@ def maj_cumul(distance_m):
     reprend alors la nouvelle valeur comme point de départ, sans rien ajouter.
     """
     prec = CUMUL.get("derniere_m")
-    if prec is not None:
-        delta = distance_m - prec
-        if 0 <= delta < 1000:
-            CUMUL["total_m"] += delta
-    else:
+    if prec is None:
+        # première connexion : ce que la console affiche déjà est du kilométrage
+        # réellement parcouru, on le compte
+        CUMUL["total_m"] += distance_m
         CUMUL["session"] += 1
+    else:
+        delta = distance_m - prec
+        if delta < -20:
+            # la console est repartie de zéro (redémarrage des deux heures) :
+            # tout ce qu'elle affiche est du nouveau kilométrage
+            CUMUL["total_m"] += distance_m
+            CUMUL["session"] += 1
+        elif 0 <= delta < 1000:
+            # continuité, y compris après une simple coupure Bluetooth
+            CUMUL["total_m"] += delta
     CUMUL["derniere_m"] = distance_m
     sauver_cumul()
     return CUMUL["total_m"]
@@ -142,7 +151,10 @@ def parse_matrix(data: bytes) -> dict:
     v24 = data[24]
     if ETAT_MATRIX["dernier_octet24"] is not None:
         delta = (v24 - ETAT_MATRIX["dernier_octet24"]) & 0xFF
-        if 0 < delta < 128:
+        if delta > 128:
+            # le compteur est reparti de zéro : la console a redémarré
+            ETAT_MATRIX["secondes"] = 0.0
+        elif 0 < delta < 128:
             ETAT_MATRIX["secondes"] += delta
     ETAT_MATRIX["dernier_octet24"] = v24
 
